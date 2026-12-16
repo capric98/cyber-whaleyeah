@@ -1,9 +1,6 @@
 import logging
-import time
 import base64
 from copy import deepcopy
-
-import asyncio
 
 from telegram import Update, Message
 from telegram.ext import ContextTypes, CommandHandler
@@ -15,7 +12,17 @@ from humanfriendly import parse_size
 
 from whaleyeah.plugins.openai_compatible import xgg_pb_link, remove_credentials
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
-from whaleyeah.rich_message import RICH_MESSAGE_MAX_LENGTH, reply_rich_message, send_rich_message_draft
+from whaleyeah.rich_message import (
+    GIVE_UP_ERRORS,
+    RICH_MESSAGE_MAX_LENGTH,
+    ReplyUndeliverable,
+    RichDraftStream,
+    check_flood_control,
+    reply_blocked_by_flood_control,
+    reply_rich_message,
+    reply_text_in_turn,
+    retry_on_flood,
+)
 from .interactions import InteractionStream
 
 
@@ -79,12 +86,12 @@ class GeminiBot:
                 command=command,
             )
         except AttachmentTooLargeError as e:
-            await reply_target_for_errors.reply_text(str(e))
+            await reply_text_in_turn(reply_target_for_errors, str(e))
             return None
         except AttachmentDownloadError as e:
             error_str = f"failed to download attachment: {e}"
             logger.warning(error_str)
-            await reply_target_for_errors.reply_text(remove_credentials(error_str, message.get_bot().token.split(":")))
+            await reply_text_in_turn(reply_target_for_errors, remove_credentials(error_str, message.get_bot().token.split(":")))
             return None
 
         parts = []
@@ -115,7 +122,7 @@ class GeminiBot:
             if not msg: return
 
             if update.edited_message:
-                await msg.reply_text("暂不支持更新对话内容！请重新发送更新后的对话内容。")
+                await reply_text_in_turn(msg, "暂不支持更新对话内容！请重新发送更新后的对话内容。")
                 return
 
             if msg.caption:
@@ -161,7 +168,11 @@ class GeminiBot:
                 effective_text = ""
 
             if not effective_text:
-                await reply_target.reply_text(f"食用方式：/{command}@{update.get_bot().name.removeprefix('@')} 你好")
+                await reply_text_in_turn(reply_target, f"食用方式：/{command}@{update.get_bot().name.removeprefix('@')} 你好")
+                return
+
+            # Its reply would be given up; skip downloads and generation.
+            if reply_blocked_by_flood_control(reply_target.chat_id):
                 return
 
             contents       = []
@@ -178,29 +189,33 @@ class GeminiBot:
                         contents.append(replied_content)
 
             current_content = await gemini._build_gemini_content(msg, reply_target, is_command=True, command=command)
-            if current_content:
-                contents.append(current_content)
+            if not current_content:
+                # The error, if any, was reported; never answer the history without the new prompt.
+                return
+            contents.append(current_content)
 
 
             if contents:
                 logger.debug(contents)
 
-                await reply_target.reply_chat_action("typing")
-
                 bot = update.get_bot()
-                chat_id = reply_target.chat_id
-                draft_id = update.update_id
-                thread_id = getattr(reply_target, "message_thread_id", None)
 
                 msg = None
                 resp_text: str = ""
                 resp_image: bytes | None = None
                 response = InteractionStream()
                 model_steps = None
-                last_draft_time = 0
-                last_typing_time = time.time()
 
-                try:
+                drafts = RichDraftStream(
+                    bot,
+                    chat_id=reply_target.chat_id,
+                    draft_id=update.update_id,
+                    message_thread_id=getattr(reply_target, "message_thread_id", None),
+                    send_typing=lambda: reply_target.reply_chat_action("typing"),
+                )
+
+                async def generate() -> None:
+                    nonlocal resp_text, resp_image, model_steps
                     stream = await gemini.client.aio.interactions.create(
                         model=gemini.model,
                         input=contents,
@@ -214,88 +229,61 @@ class GeminiBot:
                         async for event in stream:
                             response.consume(event)
                             resp_text = response.text
-                            current_time = time.time()
-
-                            if current_time - last_draft_time >= 0.5:
-                                last_draft_time = current_time
-
-                                if current_time - last_typing_time > 4.5:
-                                    last_typing_time = current_time
-                                    asyncio.create_task(reply_target.reply_chat_action("typing"))
-
-                                temp_text = resp_text.strip()
-                                if not temp_text:
-                                    continue
-
-                                try:
-                                    await send_rich_message_draft(
-                                        bot,
-                                        chat_id=chat_id,
-                                        draft_id=draft_id,
-                                        markdown=temp_text[:RICH_MESSAGE_MAX_LENGTH],
-                                        message_thread_id=thread_id,
-                                    )
-                                except Exception as e:
-                                    # Some chat types do not accept streamed drafts; keep generation running.
-                                    if not any(err in str(e) for err in ("Textdraft_peer_invalid", "Random_id_invalid")):
-                                        logger.warning(f"failed to send rich draft: {e}")
+                            drafts.update(resp_text)
                     steps = response.finish()
                     resp_image = response.image_bytes
                     model_steps = steps
 
-                except Exception as e:
-                    error_str = remove_credentials(f"{e}", bot.token.split(":"))
-                    resp_text += f"\n\n❌ 生成内容时出错:\n{error_str}"
+                async with drafts:
                     try:
-                        await send_rich_message_draft(
-                            bot,
-                            chat_id=chat_id,
-                            draft_id=draft_id,
-                            markdown=resp_text[:RICH_MESSAGE_MAX_LENGTH],
-                            message_thread_id=thread_id,
-                        )
-                    except Exception:
-                        pass
+                        # Cancelled, to stop paying for it, once the answer cannot be delivered.
+                        await drafts.guard(generate())
+                    except ReplyUndeliverable:
+                        return
+                    except Exception as e:
+                        error_str = remove_credentials(f"{e}", bot.token.split(":"))
+                        resp_text += f"\n\n❌ 生成内容时出错:\n{error_str}"
+
+                # A typing or draft call still in flight may have found it out only now.
+                if drafts.undeliverable:
+                    return
 
                 try:
                     # Model may response an image only.
                     if resp_text:
                         if len(resp_text) > RICH_MESSAGE_MAX_LENGTH:
+                            check_flood_control(reply_target.chat_id)
                             pb_url = await xgg_pb_link(text=resp_text, title=effective_text)
                             logger.info(f"too long rich response, upload to pastebin: {pb_url}")
-                            msg = await reply_target.reply_text(pb_url)
+                            msg = await retry_on_flood(lambda: reply_target.reply_text(pb_url), chat_id=reply_target.chat_id)
                         else:
-                            try:
-                                msg = await reply_rich_message(reply_target, markdown=resp_text)
-                            except Exception as e:
-                                logger.warning(f"failed to send rich message: {e}")
-                                msg = await reply_target.reply_text(resp_text)
+                            # Plain text keeps the rich reply's turn, so replies stay in order.
+                            msg = await retry_on_flood(
+                                lambda: reply_rich_message(reply_target, markdown=resp_text),
+                                fallback=lambda: reply_target.reply_text(resp_text),
+                                chat_id=reply_target.chat_id,
+                            )
+
+                    # Remember the conversation as soon as the text reply is visible, so
+                    # replies to it keep their history while the image is still being sent.
+                    if msg and model_steps is not None:
+                        gemini.remember(f"msg {msg.id} in chat {msg.chat_id}", contents=[*contents, *model_steps])
 
                     # If there's an image, send it as well.
                     if resp_image:
-                        imsg = await reply_target.reply_photo(photo=resp_image)
-                        msg = msg if msg else imsg # prefer text message as msg
+                        imsg = await retry_on_flood(
+                            lambda: reply_target.reply_photo(photo=resp_image), chat_id=reply_target.chat_id,
+                        )
+                        if not msg and model_steps is not None:
+                            gemini.remember(f"msg {imsg.id} in chat {imsg.chat_id}", contents=[*contents, *model_steps])
 
-                    # If reply successful, remember the conversation.
-                    if msg and model_steps is not None:
-                        contents.extend(model_steps)
-                        gemini.remember(f"msg {msg.id} in chat {msg.chat_id}", contents=contents)
-
+                except GIVE_UP_ERRORS as e:
+                    # Flood control, or the chat cannot be reached: an error report would not help.
+                    logger.error(f"gave up replying: {e}")
                 except Exception as e:
                     logger.error(e)
                     error_str = remove_credentials(f"{e}", update.get_bot().token.split(":"))
-                    await reply_target.reply_text(error_str)
-                finally:
-                    try:
-                        await send_rich_message_draft(
-                            bot,
-                            chat_id=chat_id,
-                            draft_id=draft_id,
-                            markdown="",
-                            message_thread_id=thread_id,
-                        )
-                    except Exception:
-                        pass
+                    await reply_text_in_turn(reply_target, error_str)
 
 
 

@@ -2,9 +2,9 @@ import asyncio
 import base64
 import logging
 import mimetypes
-import time
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from typing import Any, Literal
 
 import httpx
@@ -16,9 +16,15 @@ from telegram.ext import CommandHandler, ContextTypes
 
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.rich_message import (
+    GIVE_UP_ERRORS,
     RICH_MESSAGE_MAX_LENGTH,
+    ReplyUndeliverable,
+    RichDraftStream,
+    check_flood_control,
+    reply_blocked_by_flood_control,
     reply_rich_message,
-    send_rich_message_draft,
+    reply_text_in_turn,
+    retry_on_flood,
 )
 
 
@@ -183,7 +189,7 @@ class OpenAICompatibleBot:
 
         if has_image:
             if not self.enable_vision:
-                await reply_target_for_errors.reply_text(text="当前模型未启用图片输入，请改用文字提问。")
+                await reply_text_in_turn(reply_target_for_errors, "当前模型未启用图片输入，请改用文字提问。")
                 return None
 
         # Determine allowed media types based on model support
@@ -200,19 +206,19 @@ class OpenAICompatibleBot:
                 command=command,
             )
         except AttachmentTooLargeError as e:
-            await reply_target_for_errors.reply_text(str(e))
+            await reply_text_in_turn(reply_target_for_errors, str(e))
             return None
         except AttachmentDownloadError as e:
             error_str = f"failed to get attachment file: {e}"
             logger.warning(error_str)
-            await reply_target_for_errors.reply_text(remove_credentials(error_str, message.get_bot().token.split(":")))
+            await reply_text_in_turn(reply_target_for_errors, remove_credentials(error_str, message.get_bot().token.split(":")))
             return None
 
         # Check that we only extract images for document attachments
         if extracted.attachments:
             for att in extracted.attachments:
                 if att.type == "document" and not att.mime_type.startswith("image/"):
-                    await reply_target_for_errors.reply_text(text="尚不支持图片以外的文件哦😭")
+                    await reply_text_in_turn(reply_target_for_errors, "尚不支持图片以外的文件哦😭")
                     return None
 
         # Build message dictionary based on api_type
@@ -337,7 +343,7 @@ class OpenAICompatibleBot:
             return
 
         if update.edited_message:
-            await msg.reply_text("暂不支持更新对话内容！请重新发送更新后的对话内容。")
+            await reply_text_in_turn(msg, "暂不支持更新对话内容！请重新发送更新后的对话内容。")
             return
 
         command = _command_from_message(msg)
@@ -354,9 +360,13 @@ class OpenAICompatibleBot:
         effective_text = _strip_command_text(source, command, msg.get_bot().name) if source else ""
         if not effective_text:
             if msg.caption:
-                await reply_target.reply_text(f"食用方式：/{command}@{update.get_bot().name.removeprefix('@')} 你好")
+                await reply_text_in_turn(reply_target, f"食用方式：/{command}@{update.get_bot().name.removeprefix('@')} 你好")
             else:
-                await reply_target.reply_text(f"食用方式：/{command} 你好")
+                await reply_text_in_turn(reply_target, f"食用方式：/{command} 你好")
+            return
+
+        # Its reply would be given up; skip downloads and generation.
+        if reply_blocked_by_flood_control(reply_target.chat_id):
             return
 
         memory_id = ""
@@ -374,57 +384,43 @@ class OpenAICompatibleBot:
 
         logger.debug(api_message)
 
-        await reply_target.reply_chat_action("typing")
-
         bot = update.get_bot()
-        chat_id = reply_target.chat_id
-        draft_id = update.update_id
-        thread_id = getattr(reply_target, "message_thread_id", None)
-        resp_text = ""
-        last_draft_time = 0.0
-        last_typing_time = time.time()
+        parts: list[str] = []
 
         request_messages, memory_messages = self._request_messages(api_message, api_message, memory_id, fallback_history)
 
-        try:
-            async for delta in self._stream_response_text(request_messages):
-                resp_text += delta
-                current_time = time.time()
+        drafts = RichDraftStream(
+            bot,
+            chat_id=reply_target.chat_id,
+            draft_id=update.update_id,
+            message_thread_id=getattr(reply_target, "message_thread_id", None),
+            send_typing=lambda: reply_target.reply_chat_action("typing"),
+        )
 
-                if current_time - last_typing_time > 4.5:
-                    last_typing_time = current_time
-                    asyncio.create_task(reply_target.reply_chat_action("typing"))
+        async def generate() -> None:
+            # Collect chunks: re-joining the whole text per delta would be quadratic.
+            async with aclosing(self._stream_response_text(request_messages)) as deltas:
+                async for delta in deltas:
+                    if not isinstance(delta, str):
+                        raise TypeError(f"unexpected response content: {type(delta).__name__}")
+                    parts.append(delta)
+                    drafts.append(delta)
 
-                if current_time - last_draft_time >= 0.5:
-                    last_draft_time = current_time
-                    temp_text = resp_text.strip()
-                    if not temp_text:
-                        continue
-                    try:
-                        await send_rich_message_draft(
-                            bot,
-                            chat_id=chat_id,
-                            draft_id=draft_id,
-                            markdown=temp_text[:RICH_MESSAGE_MAX_LENGTH],
-                            message_thread_id=thread_id,
-                        )
-                    except Exception as e:
-                        if not any(err in str(e) for err in ("Textdraft_peer_invalid", "Random_id_invalid")):
-                            logger.warning(f"failed to send rich draft: {e}")
-        except Exception as e:
-            error_str = remove_credentials(f"{e}", bot.token.split(":"))
-            resp_text += f"\n\n❌ 生成内容时出错:\n{error_str}"
+        async with drafts:
             try:
-                await send_rich_message_draft(
-                    bot,
-                    chat_id=chat_id,
-                    draft_id=draft_id,
-                    markdown=resp_text[:RICH_MESSAGE_MAX_LENGTH],
-                    message_thread_id=thread_id,
-                )
-            except Exception:
-                pass
-            logger.error(e)
+                # Cancelled, to stop paying for it, once the answer cannot be delivered.
+                await drafts.guard(generate())
+            except ReplyUndeliverable:
+                return
+            except Exception as e:
+                error_str = remove_credentials(f"{e}", bot.token.split(":"))
+                parts.append(f"\n\n❌ 生成内容时出错:\n{error_str}")
+                logger.error(e)
+        resp_text = "".join(parts)
+
+        # A typing or draft call still in flight may have found it out only now.
+        if drafts.undeliverable:
+            return
 
         if not resp_text.strip():
             resp_text = "API未返回错误信息，但回复为空。"
@@ -434,33 +430,27 @@ class OpenAICompatibleBot:
 
         try:
             if len(resp_text) > RICH_MESSAGE_MAX_LENGTH:
+                check_flood_control(reply_target.chat_id)
                 pb_url = await xgg_pb_link(resp_text, effective_text)
                 logger.info(f"too long rich response, upload to pastebin: {pb_url}")
-                sent_msg = await reply_target.reply_text(pb_url)
+                sent_msg = await retry_on_flood(lambda: reply_target.reply_text(pb_url), chat_id=reply_target.chat_id)
             else:
-                try:
-                    sent_msg = await reply_rich_message(reply_target, markdown=resp_text)
-                except Exception as e:
-                    logger.warning(f"failed to send rich message: {e}")
-                    sent_msg = await reply_target.reply_text(resp_text)
-
-            try:
-                await send_rich_message_draft(
-                    bot,
-                    chat_id=chat_id,
-                    draft_id=draft_id,
-                    markdown="",
-                    message_thread_id=thread_id,
+                # Plain text keeps the rich reply's turn, so replies stay in order.
+                sent_msg = await retry_on_flood(
+                    lambda: reply_rich_message(reply_target, markdown=resp_text),
+                    fallback=lambda: reply_target.reply_text(resp_text),
+                    chat_id=reply_target.chat_id,
                 )
-            except Exception:
-                pass
 
             if sent_msg:
                 self.remember(f"{sent_msg.chat_id}<-{sent_msg.id}", memory_messages)
+        except GIVE_UP_ERRORS as e:
+            # Flood control, or the chat cannot be reached: an error report would not help.
+            logger.error(f"gave up replying: {e}")
         except Exception as e:
             logger.error(e)
             error_str = remove_credentials(f"{e}", bot.token.split(":"))
-            await reply_target.reply_text(error_str)
+            await reply_text_in_turn(reply_target, error_str)
 
         logger.debug(update)
 

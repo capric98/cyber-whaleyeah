@@ -1,14 +1,19 @@
+import asyncio
 import base64
 from copy import deepcopy
+from datetime import timedelta
 import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
+import warnings
 
 import httpx2
 from google import genai
 from google.genai import interactions, types
-
+from telegram.error import Forbidden, RetryAfter
+from telegram.warnings import PTBDeprecationWarning
+from whaleyeah import rich_message
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.gemini.interactions import InteractionStream
 from whaleyeah.plugins.media_extractor import (
@@ -29,6 +34,13 @@ def delta(index, content):
 
 def stop(index):
     return {"event_type": "step.stop", "index": index}
+
+
+def flood(seconds):
+    with warnings.catch_warnings():
+        # PTB 22.x warns from inside RetryAfter.__init__ itself.
+        warnings.simplefilter("ignore", PTBDeprecationWarning)
+        return RetryAfter(timedelta(seconds=seconds))
 
 
 def completed(status="completed"):
@@ -185,14 +197,24 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.requests = []
         self.request_urls = []
 
+        class Events(httpx2.AsyncByteStream):
+            def __init__(self, chunks):
+                self.chunks = chunks
+
+            async def __aiter__(self):
+                for chunk in self.chunks:
+                    # Let the background draft task run between events, as a real stream does.
+                    await asyncio.sleep(0.005)
+                    yield chunk
+
         def serve(request):
             self.requests.append(json.loads(request.content))
             self.request_urls.append(request.url)
-            content = "".join(
-                f"event: {event['event_type']}\ndata: {json.dumps(event)}\n\n"
+            chunks = [
+                f"event: {event['event_type']}\ndata: {json.dumps(event)}\n\n".encode()
                 for event in self.events
-            ) + "event: done\ndata: [DONE]\n\n"
-            return httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, content=content)
+            ] + [b"event: done\ndata: [DONE]\n\n"]
+            return httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Events(chunks))
 
         make_client = genai.Client
 
@@ -208,6 +230,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.rich_reply = self.message("Hello", id=100)
         self.reply = AsyncMock(return_value=self.rich_reply)
         self.drafts = AsyncMock()
+        self.draft_updates = []
 
         async def extract(message, **kwargs):
             text = message.text.removeprefix("/gemini").strip() if kwargs.get("is_command") else message.text
@@ -217,9 +240,25 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         for target, mock in [
             ("extract_media", self.extraction),
             ("reply_rich_message", self.reply),
-            ("send_rich_message_draft", self.drafts),
         ]:
             patcher = patch(f"whaleyeah.plugins.gemini.gemini_bot.{target}", mock)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        update_draft = rich_message.RichDraftStream.update
+
+        def record_update(stream, markdown):
+            self.draft_updates.append(markdown)
+            update_draft(stream, markdown)
+
+        for patcher in [
+            patch("whaleyeah.rich_message.send_rich_message_draft", self.drafts),
+            patch("whaleyeah.rich_message.RICH_DRAFT_INTERVAL", 0.01),
+            patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
+            patch("whaleyeah.rich_message._CHAT_MESSAGE_GAP", 0.0),
+            patch.dict(rich_message._chat_gates, clear=True),
+            patch.object(rich_message.RichDraftStream, "update", record_update),
+        ]:
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -246,7 +285,10 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         await self.bot.get_callback().callback(update, SimpleNamespace())
 
     async def test_real_sdk_stream_request_and_complete_history_round_trip(self):
-        await self.call()
+        message = self.message()
+        await self.call(message)
+        self.assertEqual([call.kwargs["markdown"] for call in self.drafts.await_args_list], ["Hello"])
+        message.reply_chat_action.assert_awaited_with("typing")
         request = self.requests[0]
         self.assertEqual(self.request_urls[0].path, "/v1beta/interactions")
         self.assertEqual(request["model"], "gemini-3.5-flash-lite")
@@ -258,10 +300,11 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(history[1], {"type": "thought", "signature": "YWJj"})
         self.assertEqual(history[-1]["content"][0]["text"], "Hello")
 
+        self.assertEqual(self.draft_updates[-1], "Hello")
         await self.call(self.message("/gemini follow up", reply=self.rich_reply))
         self.assertEqual(self.requests[1]["input"][:-1], history)
         self.assertEqual(self.requests[1]["input"][-1]["content"][0]["text"], "follow up")
-        self.assertEqual(self.drafts.await_args.kwargs["markdown"], "")
+        self.assertNotIn("", [call.kwargs["markdown"] for call in self.drafts.await_args_list])
 
     async def test_reply_branches_do_not_modify_the_parent_or_each_other(self):
         await self.call()
@@ -389,6 +432,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         self.reply.side_effect = RuntimeError("Rich messages unavailable")
         message = self.message()
         await self.call(message)
+        self.assertEqual(self.drafts.await_count, 1)
         message.reply_text.assert_awaited_once_with("Hello")
         self.assertIn("msg 200 in chat 10", self.bot.memory)
 
@@ -398,7 +442,6 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             await self.call()
             self.assertEqual(self.bot.memory, {})
             self.assertIn("生成内容时出错", self.reply.await_args.kwargs["markdown"])
-            self.assertEqual(self.drafts.await_args.kwargs["markdown"], "")
 
     async def test_final_reply_failure_does_not_enter_memory(self):
         self.reply.side_effect = RuntimeError("rich failed")
@@ -407,7 +450,44 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(RuntimeError, "plain failed"):
             await self.call(message)
         self.assertEqual(self.bot.memory, {})
-        self.assertEqual(self.drafts.await_args.kwargs["markdown"], "")
+
+    async def test_exhausted_flood_control_sends_nothing_else(self):
+        self.reply.side_effect = flood(120)
+        message = self.message()
+        await self.call(message)
+        self.assertEqual(self.reply.await_count, 1)
+        message.reply_text.assert_not_awaited()
+        self.assertEqual(self.bot.memory, {})
+        self.assertNotIn("", [call.kwargs["markdown"] for call in self.drafts.await_args_list])
+
+    async def test_final_reply_waits_out_flood_control_instead_of_falling_back(self):
+        self.reply.side_effect = [flood(0.01), self.rich_reply]
+        message = self.message()
+        await self.call(message)
+        self.assertEqual(self.reply.await_count, 2)
+        message.reply_text.assert_not_awaited()
+        self.assertIn("msg 100 in chat 10", self.bot.memory)
+
+    async def test_text_reply_is_remembered_before_the_image_is_sent(self):
+        image = {"type": "image", "mime_type": "image/png", "data": base64.b64encode(b"plot").decode()}
+        self.events = [
+            start(0, {"type": "model_output"}),
+            delta(0, {"type": "text", "text": "Here is a plot."}),
+            delta(0, image),
+            stop(0), completed(),
+        ]
+        message = self.message()
+        remembered_before_photo = []
+
+        async def send_photo(photo):
+            remembered_before_photo.append("msg 100 in chat 10" in self.bot.memory)
+            raise flood(120)
+
+        message.reply_photo.side_effect = send_photo
+        await self.call(message)
+        self.assertEqual(remembered_before_photo, [True])
+        self.assertEqual(self.bot.memory["msg 100 in chat 10"][-1]["content"][1], image)
+        message.reply_text.assert_not_awaited()
 
     async def test_image_only_reply_and_last_image_delivery(self):
         images = [{"type": "image", "mime_type": "image/png", "data": base64.b64encode(value).decode()} for value in [b"first", b"last"]]
@@ -434,6 +514,14 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(part["mime_type"], attachment.mime_type)
             self.assertEqual(base64.b64decode(part["data"]), attachment.bytes)
 
+    async def test_no_model_request_when_typing_finds_the_bot_blocked(self):
+        message = self.message()
+        message.reply_chat_action.side_effect = Forbidden("Forbidden: bot was blocked by the user")
+        await self.call(message)
+        self.assertEqual(self.requests, [])
+        self.reply.assert_not_awaited()
+        message.reply_text.assert_not_awaited()
+
     async def test_attachment_errors_are_reported_without_an_api_call(self):
         for error in [AttachmentTooLargeError("too large"), AttachmentDownloadError("download failed")]:
             with self.subTest(error=type(error).__name__):
@@ -442,6 +530,16 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
                 await self.call(message)
                 self.assertEqual(self.requests, [])
                 message.reply_text.assert_awaited_once()
+
+    async def test_failed_prompt_in_a_cached_conversation_is_not_answered(self):
+        self.bot.remember("msg 100 in chat 10", [{"type": "user_input", "content": [{"type": "text", "text": "Original"}]}])
+        self.extraction.side_effect = AttachmentTooLargeError("too large")
+        for report in [AsyncMock(), AsyncMock(side_effect=flood(0.01))]:
+            with self.subTest(report_fails=report.side_effect is not None):
+                message = self.message(reply=self.message("Original", id=100))
+                message.reply_to_message.reply_text = report
+                await self.call(message)
+                self.assertEqual(self.requests, [])
 
     async def test_memory_is_fifo_and_snapshots_are_owned_by_the_cache(self):
         history = [{"type": "user_input", "content": [{"type": "text", "text": "Original"}]}]

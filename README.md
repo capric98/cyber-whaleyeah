@@ -35,13 +35,32 @@ Press Ctrl+C to leave the log view while the bot continues running.
 
 Python dependencies are locked in `uv.lock` and installed into the application image at build time. Container restarts do not download or reinstall dependencies. Source-only rebuilds reuse the cached dependency layer.
 
-The bot uses OpenAI SDK 3.50 and Gemini SDK 3.3 with HTTPX2 for SDK requests.
+The bot uses OpenAI SDK 3.71 and Gemini SDK 3.11 with HTTPX2 for SDK requests.
 Telegram and the existing HTTP helpers continue to use HTTPX 0.28. Gemini is
 pinned to a reviewed release because the plugin reconstructs Interactions API streams.
 `tool.uv.constraint-dependencies` bounds selected transitive dependencies to the
 tested major or pre-1.0 minor series. Compatibility tests cover Gemini tool
 history, OpenAI Chat Completions and Responses, Markdown formatting, Telegram
-webhooks and scheduling, streaming JSON, and Motor client initialization.
+webhooks and scheduling, streaming JSON, Motor client initialization, and
+streamed draft rate limits.
+
+The OpenAI-compatible and Gemini commands stream their answers as Telegram
+drafts, updated at most once every 2.5 seconds; text generated in between is
+kept and sent with the next update. Drafts work in private chats only; groups
+see the typing action instead. Telegram counts drafts and typing actions
+together, at most 20 calls in 5 seconds and 40 in 30 seconds per chat, so each
+answer also keeps its typing actions 2.5 seconds apart from its drafts, and all
+answers in one chat keep their calls at least 0.8 seconds apart. Up to three
+concurrent answers in a chat still update every 2.5 seconds; more of them take
+turns in arrival order and update less often instead of hitting flood control.
+Their final replies in one chat are sent in order, at least one second apart,
+or 3.2 seconds in groups, which allow 20 messages a minute. On flood control,
+these answers pause in that chat for the time Telegram asks, and the final
+reply is retried after the wait. A reply that would have to wait more than a
+minute is dropped, and an answer for a chat paused that long, or one that has
+blocked or removed the bot, is not generated, or stops being generated. Other
+messages, such as `/help` and scheduled notifications, are sent directly and
+are not counted in these limits.
 
 Use the same host account and UID/GID settings for subsequent `docker compose up`
 commands, including rebuilds. Both services run as `${MYUID:-1000}:${MYGID:-1000}`;
@@ -60,7 +79,7 @@ MongoDB is reachable only through the Compose network at `whaleyeah-mongodb:2701
 
 ## Gemini
 
-The Gemini plugin uses the Interactions API with `google-genai==3.3.0` and
+The Gemini plugin uses the Interactions API with `google-genai==3.11.0` and
 defaults to `gemini-3.5-flash-lite`. Set `model` in the plugin configuration to
 override it. The default model accepts text, images, audio, and PDF documents
 and produces text; image generation requires a model that supports image output.
