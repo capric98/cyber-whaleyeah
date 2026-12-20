@@ -13,6 +13,7 @@ from humanfriendly import parse_size
 from whaleyeah.plugins.admin_whitelist import AdminWhitelist
 from whaleyeah.plugins.openai_compatible import xgg_pb_link, remove_credentials
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
+from whaleyeah.plugins.usage_hint import reply_usage_hint
 from whaleyeah.rich_message import (
     GIVE_UP_ERRORS,
     RICH_MESSAGE_MAX_LENGTH,
@@ -148,7 +149,7 @@ class GeminiBot:
                 effective_text = ""
 
             if not effective_text:
-                await reply_text_in_turn(reply_target, f"食用方式：/{command}@{update.get_bot().name.removeprefix('@')} 你好")
+                await reply_usage_hint(reply_target, command, context, mention_bot=True)
                 return
 
             # Its reply would be given up; skip downloads and generation.

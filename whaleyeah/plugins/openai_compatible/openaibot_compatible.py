@@ -16,6 +16,7 @@ from telegram.ext import CommandHandler, ContextTypes
 
 from whaleyeah.plugins.admin_whitelist import AdminWhitelist
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
+from whaleyeah.plugins.usage_hint import reply_usage_hint
 from whaleyeah.rich_message import (
     GIVE_UP_ERRORS,
     RICH_MESSAGE_MAX_LENGTH,
@@ -338,10 +339,7 @@ class OpenAICompatibleBot:
         source = msg.caption or msg.text
         effective_text = _strip_command_text(source, command, msg.get_bot().name) if source else ""
         if not effective_text:
-            if msg.caption:
-                await reply_text_in_turn(reply_target, f"食用方式：/{command}@{update.get_bot().name.removeprefix('@')} 你好")
-            else:
-                await reply_text_in_turn(reply_target, f"食用方式：/{command} 你好")
+            await reply_usage_hint(reply_target, command, context, mention_bot=bool(msg.caption))
             return
 
         # Its reply would be given up; skip downloads and generation.

@@ -5,7 +5,7 @@ from datetime import timedelta
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 import warnings
 
 from telegram.error import BadRequest, ChatMigrated, Forbidden, InvalidToken, NetworkError, RetryAfter, TimedOut
@@ -853,6 +853,7 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
             effective_message=self.message, edited_message=None,
             effective_user=SimpleNamespace(id=42), update_id=123, get_bot=lambda: telegram,
         )
+        self.context = SimpleNamespace(bot=telegram, job_queue=Mock())
         self.drafts = AsyncMock(return_value=True)
         self.reply = AsyncMock()
         for patcher in [
@@ -916,9 +917,34 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
         self.message.text = "/openai"
         pause_chat(10, flood(0.1))
         paused_at = asyncio.get_running_loop().time()
-        await self.bot.callback(self.update, SimpleNamespace())
+        await self.bot.callback(self.update, self.context)
         self.message.reply_text.assert_awaited_once_with("食用方式：/openai 你好")
         self.assertGreaterEqual(asyncio.get_running_loop().time() - paused_at, 0.09)
+        self.context.job_queue.run_once.assert_called_once()
+
+    async def test_empty_caption_hint_can_already_be_deleted(self):
+        self.message.chat_id = -101
+        self.message.text = None
+        self.message.caption = "/openai@whale"
+        delete = AsyncMock(side_effect=BadRequest("Message to delete not found"))
+        self.message.reply_text.return_value = SimpleNamespace(delete=delete)
+
+        await self.bot.callback(self.update, self.context)
+
+        self.bot._build_message_from_tg_message.assert_not_awaited()
+        schedule = self.context.job_queue.run_once
+        schedule.assert_called_once()
+        delete.assert_not_awaited()
+        await schedule.call_args.args[0](self.context)
+        delete.assert_awaited_once_with()
+        self.message.reply_text.assert_awaited_once_with("食用方式：/openai@whale 你好")
+
+    async def test_undelivered_usage_hint_schedules_no_deletion(self):
+        self.message.text = "/openai"
+        self.message.reply_text.side_effect = Forbidden("Bot was blocked")
+        await self.bot.callback(self.update, self.context)
+        self.message.reply_text.assert_awaited_once()
+        self.context.job_queue.run_once.assert_not_called()
 
     async def test_generation_stops_when_typing_finds_a_long_pause(self):
         self.message.reply_chat_action.side_effect = flood(120)

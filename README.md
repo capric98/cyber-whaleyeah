@@ -51,6 +51,10 @@ changes can take up to five minutes to take effect. If Telegram times out,
 the bot retries once. A failed lookup leaves other chats eligible and is
 never cached. If no chat confirms access, the bot skips that command.
 
+When `/gemini` or `/openai` has no prompt, the bot sends a usage example and
+deletes it 15 seconds later in both groups and private chats. The original
+command and any message it replies to stay in the chat.
+
 The OpenAI-compatible and Gemini commands stream their answers as Telegram
 drafts, updated at most once every 2.5 seconds; text generated in between is
 kept and sent with the next update. Drafts work in private chats only; groups

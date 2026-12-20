@@ -5,7 +5,7 @@ from datetime import timedelta
 import json
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 import warnings
 
 import httpx2
@@ -231,6 +231,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             name="@whale", token="123456:secret",
             get_chat_administrators=AsyncMock(return_value=(SimpleNamespace(user=SimpleNamespace(id=42)),)),
         )
+        self.context = SimpleNamespace(bot=self.telegram, job_queue=Mock())
         self.rich_reply = self.message("Hello", id=100)
         self.reply = AsyncMock(return_value=self.rich_reply)
         self.drafts = AsyncMock()
@@ -286,7 +287,25 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             effective_user=SimpleNamespace(id=42), update_id=123,
             get_bot=lambda: self.telegram,
         )
-        await self.bot.get_callback().callback(update, SimpleNamespace())
+        await self.bot.get_callback().callback(update, self.context)
+
+    async def test_empty_command_as_reply_expires_only_the_usage_hint(self):
+        target = self.message("Original", id=42, chat_id=-101)
+        command = self.message("/gemini@whale   ", chat_id=-101, reply=target)
+        hint = target.reply_text.return_value
+        hint.delete = AsyncMock()
+
+        await self.call(command)
+
+        target.reply_text.assert_awaited_once_with("食用方式：/gemini@whale 你好")
+        self.extraction.assert_not_awaited()
+        self.assertEqual(self.requests, [])
+        schedule = self.context.job_queue.run_once
+        schedule.assert_called_once()
+        self.assertEqual(schedule.call_args.kwargs["when"], 15)
+        hint.delete.assert_not_awaited()
+        await schedule.call_args.args[0](self.context)
+        hint.delete.assert_awaited_once_with()
 
     async def test_admin_lookup_recovers_after_repeated_timeouts(self):
         lookup = self.telegram.get_chat_administrators
@@ -309,6 +328,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         request = self.requests[0]
         self.assertEqual(self.request_urls[0].path, "/v1beta/interactions")
         self.assertEqual(request["model"], "gemini-3.5-flash-lite")
+        self.context.job_queue.run_once.assert_not_called()
         self.assertFalse(request["store"])
         self.assertTrue(request["stream"])
         self.assertEqual(request["tools"], [{"type": "google_search"}])
