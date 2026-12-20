@@ -14,6 +14,7 @@ from openai import AsyncOpenAI
 from telegram import Message, Update
 from telegram.ext import CommandHandler, ContextTypes
 
+from whaleyeah.plugins.admin_whitelist import AdminWhitelist
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.rich_message import (
     GIVE_UP_ERRORS,
@@ -144,8 +145,7 @@ class OpenAICompatibleBot:
         self.memory: dict[str, list[Any]] = {}
         self.mem_queue: list[None | str] = [None] * int(config.get("memory_size", 10))
 
-        self.whitelist_chat_ids: list[int] = config.get("whitelist_chat", [])
-        self.whitelist_cache: dict[int, bool] = {}
+        self.whitelist = AdminWhitelist(config.get("whitelist_chat", []))
 
         self.max_attach_size = parse_size(config.get("max_attachment_size", "10MiB"))
         self.enable_vision = bool(
@@ -316,27 +316,6 @@ class OpenAICompatibleBot:
             if resp.choices and resp.choices[0].message.content:
                 yield resp.choices[0].message.content
 
-    async def _is_allowed(self, update: Update) -> bool:
-        sender = update.effective_user
-        if not sender:
-            return False
-
-        if sender.id in self.whitelist_cache:
-            return self.whitelist_cache[sender.id]
-
-        allowed = False
-        try:
-            for gid in self.whitelist_chat_ids:
-                admins = await update.get_bot().get_chat_administrators(chat_id=gid)
-                if admins and sender.id in [it.user.id for it in admins]:
-                    allowed = True
-                    break
-        except Exception as e:
-            logger.warning(f"failed to get admin list: {e}")
-
-        self.whitelist_cache[sender.id] = allowed
-        return allowed
-
     async def callback(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         msg = update.effective_message
         if not msg:
@@ -350,7 +329,7 @@ class OpenAICompatibleBot:
         if not command:
             return
 
-        if not await self._is_allowed(update):
+        if not await self.whitelist.allows(update):
             return
 
         reply_target = msg.reply_to_message if msg.reply_to_message else msg

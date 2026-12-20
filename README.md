@@ -44,6 +44,13 @@ history, OpenAI Chat Completions and Responses, Markdown formatting, Telegram
 webhooks and scheduling, streaming JSON, Motor client initialization, and
 streamed draft rate limits.
 
+The Gemini and OpenAI-compatible commands require the sender to be an
+administrator of at least one chat in the plugin's `whitelist_chat` list.
+Each plugin caches a chat's administrator list for five minutes, so role
+changes can take up to five minutes to take effect. If Telegram times out,
+the bot retries once. A failed lookup leaves other chats eligible and is
+never cached. If no chat confirms access, the bot skips that command.
+
 The OpenAI-compatible and Gemini commands stream their answers as Telegram
 drafts, updated at most once every 2.5 seconds; text generated in between is
 kept and sent with the next update. Drafts work in private chats only; groups

@@ -10,6 +10,7 @@ from google.genai import types
 
 from humanfriendly import parse_size
 
+from whaleyeah.plugins.admin_whitelist import AdminWhitelist
 from whaleyeah.plugins.openai_compatible import xgg_pb_link, remove_credentials
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.rich_message import (
@@ -43,8 +44,7 @@ class GeminiBot:
         self.memory    = {}
         self.mem_queue: list[None|str] = [None] * int(config.get("memory_size", 10))
 
-        self.whitelist_chat_ids: list[int] = config.get("whitelist_chat", [])
-        self.whitelist_cache: dict[int, bool] = {}
+        self.whitelist = AdminWhitelist(config.get("whitelist_chat", []))
 
         self.max_attach_size = parse_size(config.get("max_attachment_size", "10MiB"))
 
@@ -135,28 +135,8 @@ class GeminiBot:
             command = command.split("@", maxsplit=1)[0]
 
 
-            sender = update.effective_user
-            if not sender: return
-            if sender.id in gemini.whitelist_cache:
-                if not gemini.whitelist_cache[sender.id]:
-                    return
-            else:
-                flag = False
-                try:
-                    for gid in gemini.whitelist_chat_ids:
-                        if not flag:
-                            xx = await update.get_bot().get_chat_administrators(chat_id=gid)
-                            if xx:
-                                xx = [it.user.id for it in xx]
-                                if sender.id in xx:
-                                    flag = True
-                                    break
-                except Exception as e:
-                    logger.warning(f"failed to get admin list: {e}")
-
-                gemini.whitelist_cache[sender.id] = flag
-                if not flag: return
-
+            if not await gemini.whitelist.allows(update):
+                return
 
             reply_target   = msg.reply_to_message if msg.reply_to_message else msg
 

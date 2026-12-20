@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 import warnings
 
-from telegram.error import BadRequest, ChatMigrated, Forbidden, InvalidToken, NetworkError, RetryAfter
+from telegram.error import BadRequest, ChatMigrated, Forbidden, InvalidToken, NetworkError, RetryAfter, TimedOut
 from telegram.warnings import PTBDeprecationWarning
 
 from whaleyeah import rich_message
@@ -831,8 +831,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
 class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):
-            self.bot = OpenAICompatibleBot({"api_key": "test-key", "model": "test-model"})
-        self.bot.whitelist_cache[42] = True
+            self.bot = OpenAICompatibleBot({"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]})
         self.bot._build_message_from_tg_message = AsyncMock(return_value={"role": "user", "content": "hi"})
 
         async def stream(messages):
@@ -841,7 +840,10 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.02)
 
         self.bot._stream_response_text = stream
-        telegram = SimpleNamespace(name="@whale", token="123456:secret")
+        telegram = SimpleNamespace(
+            name="@whale", token="123456:secret",
+            get_chat_administrators=AsyncMock(return_value=(SimpleNamespace(user=SimpleNamespace(id=42)),)),
+        )
         self.message = SimpleNamespace(
             text="/openai hi", caption=None, id=1, chat_id=10, reply_to_message=None,
             message_thread_id=None, get_bot=lambda: telegram,
@@ -863,6 +865,14 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
         ]:
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    async def test_admin_lookup_retries_a_timeout_in_the_same_command(self):
+        lookup = self.update.get_bot().get_chat_administrators
+        lookup.side_effect = [TimedOut(), lookup.return_value]
+        self.reply.return_value = SimpleNamespace(id=100, chat_id=10)
+        await self.bot.callback(self.update, SimpleNamespace())
+        self.assertEqual(lookup.await_count, 2)
+        self.reply.assert_awaited_once()
 
     async def test_streamed_answer_is_drafted_replied_and_remembered(self):
         self.reply.side_effect = [flood(0.01), SimpleNamespace(id=100, chat_id=10)]

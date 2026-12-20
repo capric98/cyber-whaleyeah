@@ -11,7 +11,7 @@ import warnings
 import httpx2
 from google import genai
 from google.genai import interactions, types
-from telegram.error import Forbidden, RetryAfter
+from telegram.error import Forbidden, RetryAfter, TimedOut
 from telegram.warnings import PTBDeprecationWarning
 from whaleyeah import rich_message
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
@@ -223,10 +223,14 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             return make_client(**kwargs)
 
         with patch("whaleyeah.plugins.gemini.gemini_bot.genai.Client", side_effect=client_with_transport):
-            self.bot = GeminiBot({"api_key": "test-key", "memory_size": 2, "tools": ["google_search"]})
+            self.bot = GeminiBot({
+                "api_key": "test-key", "memory_size": 2, "tools": ["google_search"], "whitelist_chat": [-101],
+            })
         self.client = self.bot.client
-        self.bot.whitelist_cache[42] = True
-        self.telegram = SimpleNamespace(name="@whale", token="123456:secret")
+        self.telegram = SimpleNamespace(
+            name="@whale", token="123456:secret",
+            get_chat_administrators=AsyncMock(return_value=(SimpleNamespace(user=SimpleNamespace(id=42)),)),
+        )
         self.rich_reply = self.message("Hello", id=100)
         self.reply = AsyncMock(return_value=self.rich_reply)
         self.drafts = AsyncMock()
@@ -284,6 +288,19 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.bot.get_callback().callback(update, SimpleNamespace())
 
+    async def test_admin_lookup_recovers_after_repeated_timeouts(self):
+        lookup = self.telegram.get_chat_administrators
+        lookup.side_effect = [TimedOut(), TimedOut(), lookup.return_value]
+        with self.assertLogs("whaleyeah.plugins", level="WARNING"):
+            await self.call()
+        self.extraction.assert_not_awaited()
+        self.assertEqual(self.requests, [])
+        self.assertEqual(lookup.await_count, 2)
+
+        await self.call()
+        self.assertEqual(lookup.await_count, 3)
+        self.assertEqual(len(self.requests), 1)
+
     async def test_real_sdk_stream_request_and_complete_history_round_trip(self):
         message = self.message()
         await self.call(message)
@@ -326,8 +343,8 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
                 "model": "gemini-4-hydrogen",
                 "generation_config": {"thinking_level": "high"},
                 "tools": ["google_search", "tool_code_execution"],
+                "whitelist_chat": [-101],
             })
-        self.bot.whitelist_cache[42] = True
 
         await self.call()
         await self.call(self.message("/gemini follow up", reply=self.rich_reply))
