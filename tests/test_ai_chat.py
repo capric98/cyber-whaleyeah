@@ -316,8 +316,7 @@ class AttachmentTests(ChatTestCase):
                     ({"video": file | {"mime_type": "video/webm"}}, "video/webm"), ({"video": file}, "video/mp4"),
                     ({"voice": file}, "audio/ogg"), ({"video_note": file}, "video/mp4"),
                     ({"animation": file | {"mime_type": "video/mp4"}, "document": file | {"mime_type": "video/mp4"}}, "video/mp4"),
-                    ({"sticker": sticker}, "image/webp"), ({"sticker": sticker | {"is_video": True}}, "video/webm"),
-                    ({"sticker": sticker | {"is_animated": True}}, "application/x-tgsticker"),
+                    ({"sticker": sticker}, "image/webp"),
                 ]:
                     with self.subTest(fields=fields):
                         self.telegram.files["file"] = b"content"
@@ -331,6 +330,28 @@ class AttachmentTests(ChatTestCase):
                             self.assertEqual(answers, ["尚不支持图片以外的文件哦😭"])
                             self.assertEqual(service.requests, [])
                             self.assertEqual(self.telegram.sent("getFile"), [])
+
+    async def test_stickers_that_move_are_sent_as_pictures(self):
+        """No service can read the animated ones, and only Gemini takes videos."""
+        await self.start()
+        self.telegram.files |= {"sticker": b"moving", "thumbnail": b"RIFF1234WEBP", "thumbnail.jpg": JPEG}
+        sticker = {
+            "file_id": "sticker", "file_unique_id": "8", "width": 9, "height": 9, "type": "regular",
+            "is_animated": False, "is_video": False,
+        }
+        for name, service in self.services.items():
+            for kind in ["is_animated", "is_video"]:
+                for path, picture in [("thumbnail", f"image/webp {b"RIFF1234WEBP"}"), ("thumbnail.jpg", JPEG_TURN), (None, None)]:
+                    with self.subTest(name, kind=kind, thumbnail=path):
+                        thumbnail = {"thumbnail": {"file_id": path, "file_unique_id": "9", "width": 9, "height": 9}} if path else {}
+                        sent = f"video/webm {b"moving"}" if (name, kind) == ("gemini", "is_video") else picture
+                        answers = await self.ask(
+                            f"/{name} what is this", reply_to_message=message(sticker=sticker | {kind: True} | thumbnail),
+                        )
+                        self.assertEqual(answers, ["Hello world"])
+                        self.assertEqual(
+                            service.turns(), [*([("user", "", sent)] if sent else []), ("user", "what is this")],
+                        )
 
     async def test_type_of_a_photo_comes_from_its_path_or_its_content(self):
         await self.start()

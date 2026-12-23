@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 
 type Kind = Literal["image", "audio", "video", "document"]
 
-# The type of a photo until it is downloaded, because Telegram does not name it.
+# The type of a photo or a thumbnail until it is downloaded, because Telegram does not name it.
 _PHOTO = "image/*"
 _SIGNATURES = {b"\x89PNG\r\n\x1a\n": "image/png", b"RIFF": "image/webp", b"GIF8": "image/gif"}
 
@@ -48,13 +48,20 @@ class AttachmentError(Exception):
     """A file cannot be used. The text is for the user."""
 
 
-def find_file(message: Message) -> File | None:
-    """Return the file in a message, whatever it was sent as. There is never more than one."""
+def find_file(message: Message, kinds: Collection[Kind]) -> File | None:
+    """Return the file in a message, whatever it was sent as. There is never more than one.
+
+    The kinds are those that the receiver takes. They matter only for stickers, which may have a picture instead.
+    """
     if message.photo:
         photo = max(message.photo, key=lambda size: size.width)
         return File(file_id=photo.file_id, mime_type=_PHOTO, size=photo.file_size)
     if sticker := message.sticker:
-        mime_type = "video/webm" if sticker.is_video else "application/x-tgsticker" if sticker.is_animated else "image/webp"
+        if sticker.is_animated or (sticker.is_video and "video" not in kinds):
+            # An animated sticker has a format of Telegram that no service can read.
+            picture = sticker.thumbnail
+            return File(file_id=picture.file_id, mime_type=_PHOTO, size=picture.file_size) if picture else None
+        mime_type = "video/webm" if sticker.is_video else "image/webp"
         return File(file_id=sticker.file_id, mime_type=mime_type, size=sticker.file_size)
     # An animation is also there as a document.
     for file, usual_type in [

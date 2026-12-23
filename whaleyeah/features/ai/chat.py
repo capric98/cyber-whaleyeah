@@ -88,7 +88,7 @@ class _Chat:
         if not self._delivery.can_answer(target.chat_id):
             return
 
-        turns = [*await self._turns_before(call.message), _user_turn(call.text, call.message)]
+        turns = [*await self._turns_before(call.message), self._user_turn(call.text, call.message)]
         try:
             items = await self._translate(turns)
         except AttachmentError as error:
@@ -123,8 +123,12 @@ class _Chat:
             return ()
         if (turns := await self._memory.load(replied.chat_id, replied.id)) is not None:
             return turns
-        turn = _user_turn(extract_message_text(replied), replied)
+        turn = self._user_turn(extract_message_text(replied), replied)
         return [turn] if turn["text"] or turn["files"] else ()
+
+    def _user_turn(self, text: str, message: Message) -> Json:
+        file = find_file(message, self._provider.attachments)
+        return {"text": text, "files": [asdict(file)] if file else []}
 
     async def _translate(self, turns: Sequence[Json]) -> list[Json]:
         """Write a conversation in the format of the provider. For this, download its files, also those of earlier turns."""
@@ -233,8 +237,3 @@ class _Chat:
         return await self._delivery.send(
             target.chat_id, lambda: target.reply_document(text.encode(), filename="answer.md"),
         )
-
-
-def _user_turn(text: str, message: Message) -> Json:
-    file = find_file(message)
-    return {"text": text, "files": [asdict(file)] if file else []}

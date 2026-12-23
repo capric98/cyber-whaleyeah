@@ -226,9 +226,11 @@ All of them have these options:
 
 They also behave alike. A prompt may contain, or reply to, a file: a photo, a
 sticker, a voice message, a video or any other document. Gemini gets files of every
-kind, the other services only pictures. If the service does not take a file, or if
-it is too large or cannot be downloaded, the bot says so and asks nothing. A
-request fails after ten minutes without a sign of life.
+kind, the other services only pictures. An animated sticker is sent as its preview
+picture, and so is a video sticker if the service takes only pictures. If the
+service does not take a file, or if it is too large or cannot be downloaded, the
+bot says so and asks nothing. A request fails after ten minutes without a sign of
+life.
 
 A new command starts a separate conversation; replying to an answer continues the
 conversation behind it. Replies to the same answer create independent branches. If
