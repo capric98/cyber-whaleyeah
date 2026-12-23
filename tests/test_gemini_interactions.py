@@ -16,7 +16,7 @@ from telegram.warnings import PTBDeprecationWarning
 from whaleyeah import rich_message
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.gemini.interactions import InteractionStream
-from whaleyeah.plugins.media_extractor import (
+from whaleyeah.tg.media import (
     AttachmentDownloadError,
     AttachmentTooLargeError,
     ExtractedAttachment,
