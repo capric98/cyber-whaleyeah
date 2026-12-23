@@ -45,6 +45,7 @@ class SavingTests(DatabaseTestCase):
         await self.store.save([
             recorded("看图", message_id=7, kind="photo", edited_at=LATER, original=original),
             recorded("猫", message_id=8, original=original),
+            recorded("狗", message_id=9, original=None),
             imported("Wi-Fi 断了", message_id=-8),
         ])
         self.assertEqual(
@@ -54,6 +55,7 @@ class SavingTests(DatabaseTestCase):
                 (CHAT, -8, 43, "李雷 (now)", SENT, None, False, 1, "text", "Wi-Fi 断了", "wifi断了"),
                 (CHAT, 7, 43, "李雷", SENT, LATER, True, 100, "photo", "看图", "看图"),
                 (CHAT, 8, 43, "李雷", SENT, None, True, 100, "text", "猫", "猫"),
+                (CHAT, 9, 43, "李雷", SENT, None, True, 100, "text", "狗", "狗"),
             ],
         )
         self.assertEqual(
