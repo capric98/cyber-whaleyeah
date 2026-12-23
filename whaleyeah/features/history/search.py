@@ -82,13 +82,14 @@ def create_search(administrators: Administrators) -> InlineQueryHandler:
             doc_update = update.de_json(json.loads(doc["json"]), update.get_bot())
             message    = doc_update.effective_message
             eff_text   = message.text if message.text else message.caption
+            name       = message.from_user.full_name or str(message.from_user.id)
             results.append(
                 InlineQueryResultArticle(
                     id=message['id'],
                     title='{}'.format(eff_text[:100]),
-                    description=message['date'].strftime("%Y-%m-%d").ljust(40) + message.from_user.full_name,
+                    description=message['date'].strftime("%Y-%m-%d").ljust(40) + name,
                     input_message_content=InputTextMessageContent('/portal {} {}'.format(message.chat_id, message.id)) if message.id>0 else InputTextMessageContent(
-                        '{}<a>「From {}」</a>'.format(html.escape(eff_text), html.escape(message.from_user.full_name)),parse_mode='html'
+                        '{}<a>「From {}」</a>'.format(html.escape(eff_text), html.escape(name)),parse_mode='html'
                     ),
                 )
             )

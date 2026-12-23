@@ -31,6 +31,11 @@ class SearchTests(BotTestCase):
         self.assertEqual(result["description"].split(), ["2020-01-01", "李", "雷"])
         self.assertEqual(result["input_message_content"], {"message_text": f"/portal {GROUP["id"]} 7"})
 
+    async def test_account_without_a_name_is_shown_with_its_id(self):
+        await self.send("今天天气很好", message_id=7, sender={**MEMBER, "first_name": ""})
+        _, result = await self.search("天气")
+        self.assertEqual(result["description"].split(), ["2020-01-01", "43"])
+
     async def test_title_is_the_beginning_of_the_text_or_caption(self):
         await self.send("天气" * 60)
         self.assertEqual(await self.titles("天气"), ["天气" * 50])

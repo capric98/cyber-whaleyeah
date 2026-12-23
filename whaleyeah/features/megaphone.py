@@ -70,7 +70,7 @@ def _addressee(message: Message) -> Person | None:
 def _as_html(person: Person) -> str:
     match person:
         case User():
-            return person.mention_html()
+            return person.mention_html(person.full_name or str(person.id))
         case Chat():  # A link needs the id of a user.
             return escape(person.effective_name or "")
         case name:

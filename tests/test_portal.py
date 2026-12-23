@@ -43,6 +43,10 @@ class PortalTests(BotTestCase):
         )
         self.assertEqual(shown(quote), "^ (by [<b>A_d*m[i]n & Co](tg://user?id=42))")
 
+    async def test_account_without_a_name_is_shown_with_its_id(self):
+        [quote] = await self.send(f"/portal {GROUP_ID} 7", via_bot=BOT, sender={**ADMIN, "first_name": ""})
+        self.assertEqual(shown(quote), "^ (by [42](tg://user?id=42))")
+
     async def test_other_senders_are_ignored(self):
         for name, fields in {
             "member": {"sender": MEMBER},

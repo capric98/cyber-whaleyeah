@@ -29,10 +29,11 @@ def create_portal(services: Services) -> MessageHandler:
         is_group = msg.sender_chat is not None and msg.sender_chat.id == mob.GROUP_ID
         if not is_group and not await services.administrators.include(msg.from_user, [mob.GROUP_ID]): return
 
+        name = msg.from_user.mention_html(msg.from_user.full_name or str(msg.from_user.id))
         await asyncio.gather(
             services.delivery.delete(msg),
             services.delivery.notify(
-                [msg.chat_id], f"^ (by {msg.from_user.mention_html()})", parse_mode=ParseMode.HTML,
+                [msg.chat_id], f"^ (by {name})", parse_mode=ParseMode.HTML,
                 reply_parameters=ReplyParameters(chat_id=mob.GROUP_ID, message_id=message_id),
             ),
         )

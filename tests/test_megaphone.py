@@ -60,6 +60,11 @@ class MegaphoneTests(BotTestCase):
                 [sent] = await self.send("/拍 一下", **origin)
                 self.assertEqual(shown(sent), f"[Admin](tg://user?id=42) 拍 {name} 一下")
 
+    async def test_account_without_a_name_is_shown_with_its_id(self):
+        # For example deleted accounts
+        [sent] = await self.send("/拍 一下", reply_to_message=message("你好", sender={**MEMBER, "first_name": ""}))
+        self.assertEqual(shown(sent), "[Admin](tg://user?id=42) 拍 [43](tg://user?id=43) 一下")
+
     async def test_chats_have_a_title_and_no_link(self):
         for name, sender in {"Group": AS_GROUP, "Channel": AS_CHANNEL}.items():
             with self.subTest(name):
