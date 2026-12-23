@@ -7,11 +7,9 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from telegram.error import BadRequest, Forbidden, TimedOut
 
+from fake_features import make_services
 from fake_telegram import flood
-from whaleyeah.feature import Services
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
-from whaleyeah.tg.access import Administrators
-from whaleyeah.tg.delivery import Delivery
 
 
 class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
@@ -20,11 +18,12 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
             name="@whale", token="123456:secret",
             get_chat_administrators=AsyncMock(return_value=(SimpleNamespace(user=SimpleNamespace(id=42)),)),
         )
-        self.delivery = Delivery(telegram)
+        services = make_services(telegram)
+        self.delivery = services.delivery
         with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):
             self.bot = OpenAICompatibleBot(
                 {"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]},
-                Services(bot=telegram, delivery=self.delivery, administrators=Administrators(telegram)),
+                services,
             )
         self.bot._build_message_from_tg_message = AsyncMock(return_value={"role": "user", "content": "hi"})
 

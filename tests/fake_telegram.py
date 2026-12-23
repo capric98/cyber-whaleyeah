@@ -1,5 +1,7 @@
 """A real Bot that talks to a fake Bot API server instead of the network."""
 
+import asyncio
+import contextlib
 from datetime import timedelta
 from html import unescape
 import itertools
@@ -61,8 +63,9 @@ def shown(sent: dict[str, Any]) -> str:
     text = sent["text"]
     match sent.get("parse_mode"):
         case "HTML":
-            allowed = r'(?:[^<>&]|&\w+;|<a href="[^"]*">[^<>]*</a>)*'
-            visible = unescape(re.sub(r'<a href="([^"]*)">([^<>]*)</a>', r"[\2](\1)", text))
+            allowed = r'(?:[^<>&]|&\w+;|<a href="[^"]*">[^<>]*</a>|<(b|i|code)>[^<>]*</\1>)*'
+            links = re.sub(r'<a href="([^"]*)">([^<>]*)</a>', r"[\2](\1)", text)
+            visible = unescape(re.sub(r"</?(?:b|i|code)>", "", links))
         case "MarkdownV2":
             allowed = r"(?:[^_*\[\]()~`>#+\-=|{}.!\\]|\\.|[*`]|\[(?:\\.|[^\]\\])*\]\([^)]*\))*"
             visible = re.sub(r"(\]\([^)]*\))|\\(.)|[*`]", r"\1\2", text)
@@ -82,6 +85,9 @@ class FakeTelegram(BaseRequest):
         self.files: dict[str, bytes] = {}  # by file path, which is also the file id
         # What Telegram complains about, by method or by method and chat id.
         self.errors: dict[str | tuple[str, int], str] = {}
+        self.updates: list[dict[str, Any]] = []  # those that the bot has not confirmed yet
+        self.new_update = asyncio.Event()
+        self.on_poll = lambda: None  # called when the bot asks for updates
         self.results: dict[str, Any] = {
             "getMe": BOT,
             "sendMessage": {"message_id": 1000, "date": 1577836800, "chat": {"id": 1, "type": "private"}},
@@ -114,12 +120,30 @@ class FakeTelegram(BaseRequest):
 
         name = url.rsplit("/", 1)[1]
         parameters = request_data.parameters if request_data else {}
-        self.calls.append((name, parameters))
+        if name != "getUpdates":  # The bot repeats this all the time.
+            self.calls.append((name, parameters))
         if error := self.errors.get(name) or self.errors.get((name, parameters.get("chat_id"))):
-            return 400, json.dumps({"ok": False, "error_code": 400, "description": error}).encode()
-        if name == "getFile":
+            code = {"Unauthorized": 401, "Forbidden": 403}.get(error.split(":")[0], 400)
+            return code, json.dumps({"ok": False, "error_code": code, "description": error}).encode()
+        if name == "getUpdates":
+            result = await self.get_updates(**parameters)
+        elif name == "getFile":
             path = parameters["file_id"]
             result = {"file_id": path, "file_unique_id": path, "file_path": path}
         else:
             result = self.results.get(name, True)
         return 200, json.dumps({"ok": True, "result": result}).encode()
+
+    async def get_updates(self, offset=0, timeout=0, **parameters):
+        """Forget the updates before the offset, and wait for new ones as long as the bot asks for."""
+        self.updates = [update for update in self.updates if update["update_id"] >= offset]
+        self.on_poll()
+        if not self.updates and timeout:
+            self.new_update = asyncio.Event()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.new_update.wait(), timeout)
+        return self.updates
+
+    def add_update(self, update):
+        self.updates.append(update)
+        self.new_update.set()

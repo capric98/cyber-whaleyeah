@@ -1,20 +1,21 @@
 """The whole bot, with a fake Telegram, a fake MongoDB and fake websites instead of the network."""
 
+import asyncio
 import io
 import itertools
+import signal
 import unittest
 from unittest.mock import Mock, patch
 
 import httpx
 import httpx2
-from telegram import Update
-from telegram.request import HTTPXRequest
 
 from fake_database import FakeHistory
-from fake_server import running_server
-from fake_telegram import ADMIN, GROUP, FakeTelegram, message
-from whaleyeah import iwaku
-from whaleyeah.database import init_database, mob
+from fake_server import built_applications, configured
+from fake_telegram import ADMIN, FakeTelegram, message
+from whaleyeah import app, iwaku
+from whaleyeah.__main__ import prepare
+from whaleyeah.database import mob
 from whaleyeah.tg import delivery
 
 
@@ -34,7 +35,6 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         mongo = Mock()
         mongo.get_database("whaleyeah").get_collection = {"history": self.history, "tokens": Mock()}.__getitem__
         for patcher in [
-            patch.object(HTTPXRequest, "do_request", self.telegram.do_request),
             patch("whaleyeah.database.AsyncIOMotorClient", return_value=mongo),
             patch.dict(mob.__dict__),
             patch.dict(iwaku._iwaku_uid_whitelist, clear=True),
@@ -48,36 +48,50 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
                 patch.object(library.AsyncHTTPTransport, "handle_async_request", transport.handle_async_request),
             )
 
-    async def start_bot(self, *, database=None, **settings):
-        """Start the bot as bot.py does, up to the point where it would ask Telegram for updates."""
-        def run(application, **kwargs):
-            self.application = application
-
+    async def start_bot(self, **settings):
+        """Start the bot, and wait until it asks Telegram for updates. It stops after the test."""
         async def remember_error(update, context):
             self.errors.append(context.error)
 
-        database = {
-            "uri": "mongodb://127.0.0.1", "db_name": "whaleyeah", "IWAKU_GROUP_ID": GROUP["id"], **(database or {}),
-        }
-        self.enterContext(running_server(run, init_database=init_database, log=self.log, database=database, **settings))
+        path = self.enterContext(configured(self.telegram, self.log, **settings))
+        polled = asyncio.Event()
+        self.telegram.on_poll = polled.set
+        with built_applications() as applications:
+            self.other_tasks = asyncio.all_tasks()
+            self.running = asyncio.create_task(app.run(*prepare(path)))
+            self.running.add_done_callback(lambda _: polled.set())
+            self.addAsyncCleanup(self.stop_bot)
+            await polled.wait()
+        if self.running.done():
+            self.running.result()
+        [self.application] = applications
         self.application.add_error_handler(remember_error)
-        await self.application.initialize()
-        self.addAsyncCleanup(self.application.shutdown)
-        await self.application.post_init(self.application)
-        await self.application.start()
-        self.addAsyncCleanup(self.application.stop)
         self.telegram.calls.clear()
+
+    async def stop_bot(self):
+        """Stop the bot as Docker does. It has to finish all that it began."""
+        if not self.running.done():
+            signal.raise_signal(signal.SIGTERM)
+        async with asyncio.timeout(10):
+            await self.running
+        self.assertEqual(asyncio.all_tasks() - self.other_tasks - {asyncio.current_task()}, set())
 
     def queue(self, kind, content):
         """Hand the bot an update, described as Telegram does it."""
-        update = Update.de_json({"update_id": next(self.update_ids), kind: content}, self.application.bot)
-        self.application.update_queue.put_nowait(update)
+        self.telegram.add_update({"update_id": next(self.update_ids), kind: content})
+
+    async def handled(self):
+        """Wait until the bot has handled all updates."""
+        async with asyncio.timeout(10):
+            while self.telegram.updates:
+                await asyncio.sleep(0)
+            await self.application.update_queue.join()
 
     async def receive(self, kind, content):
         """Let the bot handle an update. An error that the bot would only log fails the test."""
         self.telegram.calls.clear()
         self.queue(kind, content)
-        await self.application.update_queue.join()
+        await self.handled()
         if self.errors:
             raise self.errors.pop()
 

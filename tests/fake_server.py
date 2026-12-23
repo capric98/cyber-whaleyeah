@@ -1,54 +1,81 @@
-"""Start the bot from a configuration, up to the point where it would connect to Telegram."""
+"""Run the program from a configuration, with a fake Telegram, up to the point where it would receive updates."""
 
 import contextlib
+import inspect
 import io
 import json
 import logging
 from pathlib import Path
+import signal
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from telegram.ext import Application
+from telegram.ext import Updater
+from telegram.request import HTTPXRequest
 
-from fake_telegram import TOKEN
-from whaleyeah import iwaku, server
+from fake_telegram import TOKEN, FakeTelegram
+from whaleyeah import app
+from whaleyeah.__main__ import main
 
 
 @contextlib.contextmanager
-def running_server(run, *, init_database, log, **settings):
-    """Call run(application, **kwargs) instead of run_polling() or run_webhook().
-
-    The plugins stay registered, and stderr goes to log, until the end of the with block.
-    """
-    database = {"uri": "mongodb://127.0.0.1", "db_name": "whaleyeah", "IWAKU_GROUP_ID": -1001145141919}
-    config = {"token": TOKEN, "database": database, **settings}
-    root = logging.getLogger()
-    level = root.level
+def configured(telegram, log, *, database=None, **settings):
+    """Give the path of a configuration. The bot talks to the fake Telegram, and what goes to stderr goes to the log."""
+    database = {
+        "uri": "mongodb://127.0.0.1", "db_name": "whaleyeah", "IWAKU_GROUP_ID": -1001145141919, **(database or {}),
+    }
+    loggers = [logging.getLogger(name) for name in [None, "whaleyeah", "httpx", "httpx2", "pymongo"]]
+    levels = [logger.level for logger in loggers]
     with (
         TemporaryDirectory() as folder,
         contextlib.redirect_stderr(log),
-        patch.object(root, "handlers", []),
-        patch.object(iwaku, "plugins_from_server", {}),
-        patch.object(server, "plugins_dict", {}),
-        patch.object(server, "init_database", init_database),
-        patch.object(Application, "run_polling", run),
-        patch.object(Application, "run_webhook", run),
+        patch.object(logging.getLogger(), "handlers", []),
+        patch.object(HTTPXRequest, "do_request", telegram.do_request),
     ):
         path = Path(folder, "config.json")
-        path.write_text(json.dumps(config), encoding="utf-8")
+        path.write_text(json.dumps({"token": TOKEN, "database": database, **settings}))
         try:
-            server.serve_config(path)
-            yield
+            yield path
         finally:
-            root.setLevel(level)
+            for logger, level in zip(loggers, levels, strict=True):
+                logger.setLevel(level)
 
 
-def start_server(run=lambda application, **kwargs: None, *, init_database=lambda config: None, log=None, **settings):
-    """Call run(application, **kwargs) instead of run_polling() or run_webhook(), and return what goes to stderr.
+@contextlib.contextmanager
+def built_applications():
+    """Give a list of the applications that the bot builds from now on."""
+    applications = []
+    build = app.build_application
 
-    Pass a StringIO as log to read it even if the server exits.
+    def remember(settings):
+        applications.append(build(settings))
+        return applications[-1]
+
+    with patch.object(app, "build_application", remember):
+        yield applications
+
+
+def start_server(
+    run=lambda application, **kwargs: None, *, init_database=lambda config: None, telegram=None, log=None, **settings,
+):
+    """Call run(application, **kwargs) instead of start_polling() or start_webhook(), then stop the bot.
+
+    Return what goes to stderr. Pass a StringIO as log to read it even if the program fails.
     """
     log = log or io.StringIO()
-    with running_server(run, init_database=init_database, log=log, **settings):
-        pass
+
+    async def receive(updater, **kwargs):
+        result = run(applications[0], **kwargs)
+        if inspect.isawaitable(result):
+            await result
+        signal.raise_signal(signal.SIGTERM)
+
+    with (
+        configured(telegram or FakeTelegram(), log, **settings) as path,
+        built_applications() as applications,
+        patch.object(app, "init_database", init_database),
+        patch.object(Updater, "start_polling", receive),
+        patch.object(Updater, "start_webhook", receive),
+    ):
+        main(["run", "-c", str(path)])
     return log.getvalue()

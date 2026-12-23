@@ -1,6 +1,5 @@
 """Check that the bot token, and what users write, stay out of the logs."""
 
-import asyncio
 import io
 import logging
 import unittest
@@ -60,7 +59,7 @@ class ContentLogTests(BotTestCase):
 
 class ServerLogTests(unittest.TestCase):
     def test_token_is_removed_from_messages_and_tracebacks(self):
-        def run(application, **kwargs):
+        async def run(application, **kwargs):
             logging.getLogger("some.library").warning("GET %s", FILE_URL)
             try:
                 try:
@@ -69,7 +68,7 @@ class ServerLogTests(unittest.TestCase):
                     raise ConnectionError("reply failed")
             except ConnectionError as exc:
                 # What python-telegram-bot does with an exception from a handler.
-                asyncio.run(application.process_error(None, exc))
+                await application.process_error(None, exc)
 
         log = start_server(run)
         self.assertRegex(log, r"\[WARNING\] \d{4}-\d\d-\d\d \d\d:\d\d:\d\d - some\.library - GET https://api")

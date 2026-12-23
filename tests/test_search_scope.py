@@ -31,7 +31,6 @@ class SearchScopeTests(unittest.IsolatedAsyncioTestCase):
         for patcher in [
             patch.dict(mob.__dict__, {"_history": self.history}),
             patch.object(iwaku, "_has_iwaku_privilege", AsyncMock(return_value=True)),
-            patch.object(iwaku, "plugins_from_server", {}),
         ]:
             patcher.start()
             self.addCleanup(patcher.stop)

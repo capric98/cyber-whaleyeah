@@ -13,12 +13,11 @@ from google import genai
 from google.genai import interactions, types
 from telegram.error import Forbidden, RetryAfter, TimedOut
 from telegram.warnings import PTBDeprecationWarning
-from whaleyeah.feature import Services
+
+from fake_features import make_services
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.gemini.interactions import InteractionStream
 from whaleyeah.tg import drafts
-from whaleyeah.tg.access import Administrators
-from whaleyeah.tg.delivery import Delivery
 from whaleyeah.tg.media import (
     AttachmentDownloadError,
     AttachmentTooLargeError,
@@ -232,7 +231,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         with patch("whaleyeah.plugins.gemini.gemini_bot.genai.Client", side_effect=client_with_transport):
             self.bot = GeminiBot({
                 "api_key": "test-key", "memory_size": 2, "tools": ["google_search"], "whitelist_chat": [-101],
-            }, Services(bot=self.telegram, delivery=Delivery(self.telegram), administrators=Administrators(self.telegram)))
+            }, make_services(self.telegram))
         self.client = self.bot.client
         self.context = SimpleNamespace(bot=self.telegram, job_queue=Mock())
         self.rich_reply = self.message("Hello", id=100)
@@ -366,7 +365,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
                 "generation_config": {"thinking_level": "high"},
                 "tools": ["google_search", "tool_code_execution"],
                 "whitelist_chat": [-101],
-            }, Services(bot=self.telegram, delivery=Delivery(self.telegram), administrators=Administrators(self.telegram)))
+            }, make_services(self.telegram))
 
         await self.call()
         await self.call(self.message("/gemini follow up", reply=self.rich_reply))

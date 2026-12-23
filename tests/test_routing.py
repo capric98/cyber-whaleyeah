@@ -2,7 +2,7 @@
 
 import asyncio
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from telegram import Update
 
@@ -55,7 +55,7 @@ class RoutingTests(BotTestCase):
         self.assertEqual(reply["text"], "没有发现图片文件哦🤨")
         [reply] = await self.send("/help")
         self.assertIn("saucenao", shown(reply))
-        for name, problem in {"missing_plugin": "No module named", "openai": "api_key"}.items():
+        for name, problem in {"missing_plugin": "missing_plugin", "openai": "api_key"}.items():
             self.assertNotIn(name, shown(reply))
             self.assertRegex(self.log.getvalue(), rf"\[WARNING\].*{problem}")
 
@@ -137,7 +137,7 @@ class UpdateSourceTests(unittest.TestCase):
             "secret_token": "secret", "allowed_updates": Update.ALL_TYPES,
         })
         start_server(run)
-        self.assertEqual(run.call_args.kwargs, {"allowed_updates": Update.ALL_TYPES})
+        self.assertEqual(run.call_args.kwargs, {"allowed_updates": Update.ALL_TYPES, "error_callback": ANY})
 
 
 if __name__ == "__main__":

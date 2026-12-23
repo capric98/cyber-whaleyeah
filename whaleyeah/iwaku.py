@@ -26,7 +26,6 @@ SEARCH_PAGE_SIZE = 10
 
 
 logger = logging.getLogger(__name__)
-plugins_from_server = {}
 IWAKU_PRIVILEGE_CACHE_TTL = 300
 _iwaku_uid_whitelist: dict[int, tuple[bool, float]] = {}
 
@@ -67,9 +66,6 @@ def iwaku_inline_handler() -> InlineQueryHandler:
     return InlineQueryHandler(callback=_iwaku_inline_callback)
 def iwaku_locate_handler() -> MessageHandler:
     return MessageHandler(filters=filters.COMMAND, callback=_iwaku_locate_callback)
-def iwaku_plugins_copy(p: dict) -> None:
-    global plugins_from_server
-    plugins_from_server = p
 
 
 def _exported_group_id(group_id: int) -> int:
@@ -121,11 +117,6 @@ async def _iwaku_history_callback(update: Update, context: ContextTypes.DEFAULT_
             if msg.voice: prefix = ["[语音]", " "]
 
     if not text: return
-    for k, v in plugins_from_server.items():
-        if text.startswith(f"/{k}") and v:
-            await v.callback(update, context)
-            return
-
 
     seg = prefix + await asyncio.to_thread(jieba.lcut_for_search, text)
 

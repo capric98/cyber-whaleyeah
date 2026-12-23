@@ -1,6 +1,5 @@
 """Check that the bot does not start with a webhook that accepts forged updates."""
 
-import asyncio
 import json
 import logging
 from pathlib import Path
@@ -24,7 +23,7 @@ class WebhookSecretTests(unittest.TestCase):
     def assert_refused(self, **settings):
         run, database = Mock(), Mock()
         with (
-            patch("whaleyeah.server.import_module") as load_plugin,
+            patch("whaleyeah.app.import_module") as load_plugin,
             self.assertRaises(SystemExit) as stopped,
         ):
             start_server(run, init_database=database, plugins=PLUGINS, **settings)
@@ -48,7 +47,7 @@ class WebhookSecretTests(unittest.TestCase):
         for secret in ["0123456789abcdef" * 4, "A-z_9", "x", "x" * 256]:
             with self.subTest(secret=secret):
                 run, database = Mock(), Mock()
-                with patch("whaleyeah.server.import_module") as load_plugin:
+                with patch("whaleyeah.app.import_module") as load_plugin:
                     start_server(run, init_database=database, plugins=PLUGINS, **WEBHOOK, secret=secret)
                 self.assertEqual(run.call_args.kwargs["secret_token"], secret)
                 self.assertEqual(run.call_args.kwargs["webhook_url"], WEBHOOK["webhook"])
@@ -57,12 +56,9 @@ class WebhookSecretTests(unittest.TestCase):
                 load_plugin.assert_called_once()
 
     def test_log_hides_the_secret_of_a_webhook_only(self):
-        def run(application, **kwargs):
-            async def set_webhook():
-                bot = await FakeTelegram().make_bot()
-                await bot.set_webhook(WEBHOOK["webhook"], secret_token=kwargs.get("secret_token"))
-
-            asyncio.run(set_webhook())
+        async def run(application, **kwargs):
+            bot = await FakeTelegram().make_bot()
+            await bot.set_webhook(WEBHOOK["webhook"], secret_token=kwargs.get("secret_token"))
             logging.getLogger("some.library").info(f"a chat message, {kwargs.get("secret_token")}")
 
         log = start_server(run, **WEBHOOK, secret="webhook-password", log_level="debug")

@@ -38,7 +38,7 @@ class ScheduleTests(BotTestCase):
             "pizzint": {**hourly, "settings": {"chat_id": CHATS}},
         })
         self.assertEqual(len(self.application.job_queue.jobs()), 1)
-        for problem in ["No module named", "rooms"]:
+        for problem in ["missing_job", "rooms"]:
             self.assertRegex(self.log.getvalue(), rf"\[WARNING\].*{problem}")
         self.assertEqual(len(await self.send("/help")), 1)
 

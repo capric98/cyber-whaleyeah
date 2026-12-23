@@ -15,8 +15,13 @@
    ./control.sh logs
    ```
 
+The image runs `python -m whaleyeah run`, which reads `/config.json`. Without
+Docker, name another file with `-c FILE`.
+
 The bot checks its configuration when it starts. After a mistake at the top
 level or in `database` it does not start, and names all such mistakes at once.
+A mistake in an entry of `plugins` or `jobs` disables only that entry, with a
+warning in the log.
 `plugins` and `jobs` may be left out. The former options `markdown_customize`
 and `database.use_text_search` no longer have any effect. Keys that start with
 `↓` are notes for the reader.
@@ -87,9 +92,10 @@ or 3.2 seconds in groups, which allow 20 messages a minute. On flood control,
 these answers pause in that chat for the time Telegram asks, and the final
 reply is retried after the wait. A reply that would have to wait more than a
 minute is dropped, and an answer for a chat paused that long, or one that has
-blocked or removed the bot, is not generated, or stops being generated. Other
-messages, such as `/help` and scheduled notifications, are sent directly and
-are not counted in these limits.
+blocked or removed the bot, is not generated, or stops being generated. The
+answers to `/start` and `/help` wait their turn in the same way. Other messages,
+such as scheduled notifications, are sent directly and are not counted in these
+limits.
 
 Use the same host account and UID/GID settings for subsequent `docker compose up`
 commands, including rebuilds. Both services run as `${MYUID:-1000}:${MYGID:-1000}`;

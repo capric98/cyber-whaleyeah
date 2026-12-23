@@ -57,7 +57,7 @@ def init_database(db_config: dict) -> None:
         logger.exception("Failed to initialize database client: %s", exc)
 
 
-async def init_database_indexes(_application=None) -> None:
+async def init_database_indexes() -> None:
     try:
         await mob.history.create_index("tokens", background=True)
     except Exception as exc:

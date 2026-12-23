@@ -24,8 +24,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
 WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
-COPY bot.py ./bot.py
 COPY whaleyeah ./whaleyeah
 COPY database/recover.py ./recover.py
 
-CMD ["python", "bot.py", "-c", "/config.json"]
+CMD ["python", "-m", "whaleyeah", "run"]

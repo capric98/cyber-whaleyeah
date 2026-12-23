@@ -7,12 +7,10 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
+from fake_features import make_services
 from fake_telegram import TOKEN
-from whaleyeah.feature import Services
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
-from whaleyeah.tg.access import Administrators
-from whaleyeah.tg.delivery import Delivery
 
 
 FILE_URL = f"https://api.telegram.org/file/bot{TOKEN}/photos/file_1.jpg"
@@ -59,7 +57,7 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
         telegram = SimpleNamespace(
             name="@whale", token=TOKEN, get_chat_administrators=AsyncMock(return_value=administrators),
         )
-        services = Services(bot=telegram, delivery=Delivery(telegram), administrators=Administrators(telegram))
+        services = make_services(telegram)
         config = {"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]}
         if command == "openai":
             with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):

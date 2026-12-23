@@ -21,6 +21,8 @@ from pydantic import (
 )
 from pydantic_core import ErrorDetails
 
+from .tg.commands import NON_ASCII
+
 
 # Validators raise ValueError with a text that completes "<key>: ...". It must not contain the value, which may be a
 # password in the wrong place.
@@ -43,6 +45,12 @@ def _chat_id(value: object) -> int | str:
         return numeric_chat_id(value)
     except ValueError:
         raise ValueError("must be a chat id such as -1001145141919 or the @name of a chat") from None
+
+
+def _command_name(value: object) -> str:
+    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_]{1,32}", value):
+        raise ValueError("must consist of 1 to 32 letters from a to z, digits and underscores")
+    return value.lower()
 
 
 def _size(value: object) -> int:
@@ -89,6 +97,7 @@ def _webhook_secret(value: object) -> SecretStr:
 
 # Types for the settings of features.
 type ChatId = Annotated[int | str, PlainValidator(_chat_id)]
+type CommandName = Annotated[str, PlainValidator(_command_name)]
 # One chat or a list of chats, each of them once.
 type ChatIds = Annotated[
     tuple[ChatId, ...],
@@ -106,7 +115,16 @@ class SettingsModel(BaseModel):
 
 
 class FeatureSettings(SettingsModel):
-    """The base class for the settings of a feature. Declare what is secret as ``SecretStr``."""
+    """The base class for the settings of a feature.
+
+    Declare what is secret as ``SecretStr``, and the command of the feature, if it has one, as
+    ``command: CommandName = "its default"``.
+    """
+
+    @property
+    def command_names(self) -> tuple[str | NON_ASCII, ...]:
+        """The commands that the feature answers. Override this if they are not just ``command``."""
+        return (self.command,) if "command" in type(self).model_fields else ()
 
 
 class DatabaseSettings(SettingsModel):
