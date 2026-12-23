@@ -1,6 +1,7 @@
 """A real Bot that talks to a fake Bot API server instead of the network."""
 
 import asyncio
+from collections.abc import Callable
 import contextlib
 from datetime import timedelta
 from html import unescape
@@ -78,14 +79,15 @@ class FakeTelegram(BaseRequest):
     def __init__(self):
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.files: dict[str, bytes] = {}  # by file path, which is also the file id
-        # What Telegram complains about, by method or by method and chat id.
-        self.errors: dict[str | tuple[str, int], str] = {}
+        # What Telegram complains about, by method or by method and chat id, or a function that returns it for the parameters.
+        # "Too Many Requests: retry after 5" asks the bot to wait.
+        self.errors: dict[str | tuple[str, int], str | Callable[[dict[str, Any]], str | None]] = {}
         # What Telegram answers only after an event, by method and chat id.
         self.delays: dict[tuple[str, int], asyncio.Event] = {}
         self.updates: list[dict[str, Any]] = []  # those that the bot has not confirmed yet
         self.new_update = asyncio.Event()
         self.on_poll = lambda: None  # called when the bot asks for updates
-        self.results: dict[str, Any] = {
+        self.results: dict[str, Any] = {  # by method, also as a function of the parameters
             "getMe": BOT,
             "sendMessage": {"message_id": 1000, "date": 1577836800, "chat": {"id": 1, "type": "private"}},
         }
@@ -116,17 +118,21 @@ class FakeTelegram(BaseRequest):
             return 200, self.files[url.removeprefix(file_prefix)]
 
         name = url.rsplit("/", 1)[1]
-        parameters = request_data.parameters if request_data else {}
+        # A file that the bot sends is a tuple of its name, its content and its type.
+        parameters = {**request_data.parameters, **request_data.multipart_data} if request_data else {}
         if name != "getUpdates":  # The bot repeats this all the time.
             self.calls.append((name, parameters))
         if delay := self.delays.get((name, parameters.get("chat_id"))):
             await delay.wait()
         error = self.errors.get(name) or self.errors.get((name, parameters.get("chat_id")))
+        if callable(error):
+            error = error(parameters)
         if name == "sendMessage" and len(parameters["text"]) > MessageLimit.MAX_TEXT_LENGTH:
             error = "Bad Request: message is too long"
         if error:
-            code = {"Unauthorized": 401, "Forbidden": 403}.get(error.split(":")[0], 400)
-            return code, json.dumps({"ok": False, "error_code": code, "description": error}).encode()
+            code = {"Unauthorized": 401, "Forbidden": 403, "Too Many Requests": 429}.get(error.split(":")[0], 400)
+            details = {"parameters": {"retry_after": float(error.split()[-1])}} if code == 429 else {}
+            return code, json.dumps({"ok": False, "error_code": code, "description": error, **details}).encode()
         if name == "getUpdates":
             result = await self.get_updates(**parameters)
         elif name == "getFile":
@@ -134,6 +140,8 @@ class FakeTelegram(BaseRequest):
             result = {"file_id": path, "file_unique_id": path, "file_path": path}
         else:
             result = self.results.get(name, True)
+            if callable(result):
+                result = result(parameters)
         return 200, json.dumps({"ok": True, "result": result}).encode()
 
     async def get_updates(self, offset=0, timeout=0, **parameters):
