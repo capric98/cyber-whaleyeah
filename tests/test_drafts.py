@@ -539,6 +539,72 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
                 await work
             self.assertTrue(cleaned_up.is_set())
 
+    async def test_guard_leaves_no_task_behind(self):
+        async def fail():
+            raise RuntimeError("model failed")
+
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2) as stream:
+            before = asyncio.all_tasks()
+            await stream.guard(asyncio.sleep(0))
+            self.assertEqual(asyncio.all_tasks() - before, set())
+            with self.assertRaisesRegex(RuntimeError, "model failed"):
+                await stream.guard(fail())
+            self.assertEqual(asyncio.all_tasks() - before, set())
+
+            work = asyncio.create_task(stream.guard(asyncio.sleep(10)))
+            await asyncio.sleep(0.01)
+            work.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await work
+            self.assertEqual(asyncio.all_tasks() - before, set())
+
+            asyncio.get_running_loop().call_later(0.01, stream.abort, "blocked")
+            with self.assertRaisesRegex(ReplyUndeliverable, "blocked"):
+                await stream.guard(asyncio.sleep(10))
+            self.assertEqual(asyncio.all_tasks() - before, set())
+
+    async def test_guard_never_leaves_work_running_if_it_is_cancelled_while_it_gives_up(self):
+        for steps in range(6):
+            with self.subTest(steps=steps):
+                before = asyncio.all_tasks()
+                async with RichDraftStream(self.delivery, chat_id=1, draft_id=2) as stream:
+                    guarded = asyncio.create_task(stream.guard(asyncio.sleep(10)))
+                    await asyncio.sleep(0.01)
+                    stream.abort("blocked")
+                    for _ in range(steps):
+                        await asyncio.sleep(0)
+                    guarded.cancel()
+                    with self.assertRaises((asyncio.CancelledError, ReplyUndeliverable)):
+                        await guarded
+                await asyncio.sleep(0.01)
+                self.assertEqual(asyncio.all_tasks() - before, set())
+
+    async def test_cancelled_close_waits_for_the_call_in_flight_to_clean_up(self):
+        sending, cleaned_up = asyncio.Event(), asyncio.Event()
+
+        async def send_slowly(*args, **kwargs):
+            sending.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                await asyncio.sleep(0.02)  # e.g. closing the connection
+                cleaned_up.set()
+
+        self.send.side_effect = send_slowly
+        before = asyncio.all_tasks()
+        stream = await RichDraftStream(self.delivery, chat_id=1, draft_id=2).__aenter__()
+        stream.update("a")
+        await sending.wait()
+        closing = asyncio.create_task(stream.aclose())
+        await asyncio.sleep(0.01)
+        self.assertFalse(closing.done())  # A call in flight may finish, unless closing is cancelled too.
+        closing.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await closing
+        self.assertTrue(cleaned_up.is_set())
+        self.assertEqual(asyncio.all_tasks(), before)
+        self.assertEqual(self.delivery.gate(1).streams, set())
+
     async def test_default_intervals_follow_the_module_constants(self):
         with patch("whaleyeah.tg.drafts.RICH_DRAFT_INTERVAL", 0.3):
             stream = RichDraftStream(self.delivery, chat_id=1, draft_id=2)

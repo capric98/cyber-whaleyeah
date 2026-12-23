@@ -170,7 +170,7 @@ class RichDraftStream:
             try:
                 await asyncio.wait([task])
             except BaseException:
-                task.cancel()
+                await _cancel_and_wait(task)
                 raise
         finally:
             # Only now: the call in flight may still find the chat unreachable.
@@ -199,15 +199,14 @@ class RichDraftStream:
         aborted = asyncio.ensure_future(self._aborted.wait())
         try:
             await asyncio.wait([task, aborted], return_when=asyncio.FIRST_COMPLETED)
+            if self._aborted.is_set():
+                raise ReplyUndeliverable(self._abort_reason)
         except BaseException:
             # Let the work clean up, e.g. close its HTTP stream, before unwinding.
             await _cancel_and_wait(task)
             raise
         finally:
-            aborted.cancel()
-        if self._aborted.is_set():
-            await _cancel_and_wait(task)
-            raise ReplyUndeliverable(self._abort_reason)
+            await _cancel_and_wait(aborted)
         return task.result()
 
     @property
