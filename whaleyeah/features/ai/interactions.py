@@ -141,7 +141,7 @@ class InteractionStream:
 
     @property
     def image_bytes(self) -> bytes | None:
-        # Preserve the existing plugin's last-image delivery behavior.
+        # An answer has room for one picture. If there are several, this is the last one.
         images = [
             item
             for index in sorted(self._steps)

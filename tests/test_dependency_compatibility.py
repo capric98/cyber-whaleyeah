@@ -4,7 +4,6 @@ import asyncio
 import io
 import json
 import unittest
-from unittest.mock import Mock, patch
 
 import ijson
 from telegram import Bot

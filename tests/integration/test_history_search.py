@@ -1,6 +1,5 @@
 """Check the search of the history in PostgreSQL."""
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 import random
 import re
