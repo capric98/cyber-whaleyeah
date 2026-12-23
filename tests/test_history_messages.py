@@ -50,7 +50,8 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual((edit.edited_at, edit.text), (seconds(EDIT), "hello!"))
 
     def test_account_without_a_name(self):
-        self.assertEqual(self.read("hello", sender={**MEMBER, "first_name": ""}).sender_name, "Deleted Account")
+        for names, expected in (({"first_name": ""}, "Deleted Account"), ({"first_name": "", "last_name": "Li"}, "Li")):
+            self.assertEqual(self.read("hello", sender={**MEMBER, **names}).sender_name, expected)
 
     def test_kinds(self):
         for content, kind in [

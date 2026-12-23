@@ -130,7 +130,7 @@ class AgreementTests(unittest.TestCase):
                 content = {media: [file] if media == "photo" else file | sticker, **({"caption": text} if text else {})}
                 if media == "animation":
                     content["document"] = file
-            sent = message(**content, message_id=number + 1, **{"sender": MEMBER | self.sometimes(last_name=["Last", "\0"]), **self.sometimes(
+            sent = message(**content, message_id=number + 1, **{"sender": MEMBER | self.sometimes(first_name=["", "\0"], last_name=["Last", "\0", ""]), **self.sometimes(
                 edit_date=[1600000000, 1600000001], via_bot=BOT, sender_chat={"id": GROUP_ID, "type": "supergroup", "title": "x"},
                 forward_origin={"type": "hidden_user", "date": 1, "sender_user_name": "x"}, sender=BOT, rich_message={},
                 chat=[{"id": 43, "type": "private"}],

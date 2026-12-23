@@ -22,6 +22,7 @@ NO_PLAIN_TEXT = (
     "contact_information", "location_information", "place_name", "game_title", "invoice_information", "poll", "todo_list",
     "giveaway_information", "giveaway_results", "paid_stars_amount",
 )
+NOBODY = "Deleted Account"  # what Telegram Desktop shows if an account has no name
 OLD_IMPORT = "imported by the old script"
 OTHER_CHAT = "in chats that are not configured"
 
@@ -90,7 +91,7 @@ def read_update(
         chat=chat["id"], id=_number(message["message_id"]),
         edited=float(message.get("edit_date", -math.inf)), recorded=True, revision=update.get("update_id", 0),
         sent=float(message["date"]), sender=sender["id"],
-        name=_storable(" ".join(filter(None, [sender["first_name"], sender.get("last_name")]))),
+        name=_storable(" ".join(filter(None, [sender["first_name"], sender.get("last_name")])) or NOBODY),
         kind="text" if is_text else next((name for name in MEDIA if message.get(name)), "other"),
         text=text, original=original,
     )
@@ -143,7 +144,7 @@ def read_exported(
         return "a command, or without text"
     return Seen(
         chat=chat, id=_number(message["id"]), edited=float(message.get("edited_unixtime", -math.inf)), recorded=False, revision=0,
-        sent=float(message["date_unixtime"]), sender=int(person[1]), name=_storable(message.get("from") or "Deleted Account"),
+        sent=float(message["date_unixtime"]), sender=int(person[1]), name=_storable(message.get("from") or NOBODY),
         kind=kind, text=text,
     )
 

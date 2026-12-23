@@ -10,7 +10,7 @@ from psycopg.errors import ReadOnlySqlTransaction
 
 from fake_export import GROUP_ID, edited, exported, service, write_export
 from fake_server import configured
-from fake_telegram import BOT_ID, FakeTelegram
+from fake_telegram import BOT_ID, MEMBER, FakeTelegram
 from legacy.fake_mongodb import ADDRESS, document_of, examples, old_import, recorded
 from legacy.move import MoveTestCase, with_sorted_ids
 from test_history_messages import marked
@@ -196,6 +196,25 @@ class SourceTests(VerifyTestCase):
         await self.import_export()
         self.assertTrue(await self.verify())
         self.assertNotRegex(self.output.getvalue(), "not in the export|no message in the export")
+
+    async def test_accounts_without_a_name(self):
+        """PTB gives them None as a name. They must be stored, and the check has to know the names by itself."""
+        accounts = [{"first_name": ""}, {"first_name": "", "last_name": "Li"}, {"first_name": "\0"}]
+        self.mongodb.insert(*[
+            recorded("hello", update_id=number, message_id=number, sender=MEMBER | account) for number, account in enumerate(accounts, 1)
+        ])
+        self.export(exported(1, "hello", **{"from": None}), exported(4, "gone", **{"from": None}))
+        await self.copy()
+        await self.import_export()
+        self.assertEqual(self.stored("message_id, sender_name"), [(1, "Deleted Account"), (2, "Li"), (3, ""), (4, "Deleted Account")])
+        self.assertTrue(await self.verify())
+        for message_id, name in ((1, ""), (2, "Deleted Account"), (4, "Member")):
+            with self.subTest(message_id):
+                [[before]] = self.query("SELECT sender_name FROM messages WHERE message_id = %s", message_id)
+                self.query("UPDATE messages SET sender_name = %s WHERE message_id = %s", name, message_id)
+                self.assertFalse(await self.verify())
+                self.assert_reported(f"- 1 messages have another name of the sender: {message_id}")
+                self.query("UPDATE messages SET sender_name = %s WHERE message_id = %s", before, message_id)
 
     async def test_history_without_recorded_messages(self):
         self.mongodb.insert(old_import(1, "old"), recorded("other", update_id=1, chat={"id": 5, "type": "private"}))

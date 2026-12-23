@@ -52,7 +52,7 @@ def from_telegram(update: Update, chats: Collection[int], commands: CommandRule,
         return text
     return Version(
         chat_id=message.chat_id, message_id=message.message_id,
-        sender_id=sender.id, sender_name=sender.full_name or NO_NAME,
+        sender_id=sender.id, sender_name=sender.full_name or sender.last_name or NO_NAME,  # PTB has no full name without a first name
         sent_at=message.date, edited_at=message.edit_date,
         recorded=True, revision=update.update_id,
         kind=_kind_from_telegram(message), text=text, original=original,
