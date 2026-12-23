@@ -88,6 +88,20 @@ class RecoverTests(unittest.TestCase):
         self.assertEqual(shown.date, document["date"])
         self.assertEqual(shown.date.isoformat(), "2020-01-01T00:00:02+00:00")
 
+    def test_formatted_text_is_imported_as_plain_text(self):
+        self.run_import(message(2, ["看看 ", {"type": "link", "text": "https://example.com"}, " 的中文搜索"]))
+        document = self.history.documents[1]
+        self.assertEqual(document["text"], "看看 https://example.com 的中文搜索")
+        self.assertIn("中文", document["tokens"])
+        self.assertIn("example", document["tokens"])
+        shown = Update.de_json(json.loads(document["json"]), None).effective_message
+        self.assertEqual(shown.text, document["text"])
+
+    def test_search_can_show_messages_from_deleted_accounts(self):
+        self.run_import(message(2, "你好", **{"from": None}))
+        shown = Update.de_json(json.loads(self.history.documents[1]["json"]), None).effective_message
+        self.assertEqual((shown.text, shown.from_user.full_name), ("你好", "Deleted Account"))
+
     def test_every_batch_is_imported(self):
         with patch.object(recover, "BATCH_SIZE", 2):
             self.run_import(*(message(i, "你好") for i in range(2, 7)))

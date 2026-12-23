@@ -37,12 +37,23 @@ def is_indexed(msg: dict[str, Any]) -> bool:
     )
 
 
+def plain_text(text: str | list[str | dict[str, Any]]) -> str:
+    """Join exported text, which is a list of strings and entities if it has any formatting or links."""
+    if isinstance(text, str):
+        return text
+    return "".join(part if isinstance(part, str) else part["text"] for part in text)
+
+
 def history_document(msg: dict[str, Any], chat_id: int) -> dict[str, Any]:
     """Convert an exported message into the document that live indexing stores."""
-    text = msg["text"]
+    text = plain_text(msg["text"])
     date = datetime.fromtimestamp(int(msg["date_unixtime"]), UTC)
     chat = Chat(chat_id, msg["type"])
-    sender = User(id=int(msg["from_id"].removeprefix("user")), first_name=msg["from"], is_bot=False)
+    sender = User(
+        id=int(msg["from_id"].removeprefix("user")),
+        first_name=msg["from"] or "Deleted Account",  # exported as null; search needs a name
+        is_bot=False,
+    )
     reply_id = msg.get("reply_to_message_id")
     message = Message(
         message_id=msg["id"],
