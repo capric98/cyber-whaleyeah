@@ -36,6 +36,9 @@ class CommandRule:
     Telegram marks a command. The mark has to be at the very start of a text or a caption. Capitals do not matter, and
     a name behind an @ has to be that of this bot.
 
+    A caption does not count if the message was forwarded or comes from an inline bot: who sent it gave no command.
+    A text does, because the results of the search insert commands.
+
     Telegram does not mark names with other than ASCII characters. They end at the first space, and count in texts
     only, not in messages that were forwarded or come from an inline bot.
     """
@@ -50,12 +53,14 @@ class CommandRule:
         message = update.message or update.edited_message
         if message is None:
             return None
+        copied = message.via_bot is not None or message.forward_origin is not None
+        if copied and message.text is None:
+            return None
         text = message.text or message.caption or ""
         marked = next((
             text[:entity.length] for entity in message.entities or message.caption_entities
             if entity.type == MessageEntity.BOT_COMMAND and entity.offset == 0
         ), "")
-        copied = message.via_bot is not None or message.forward_origin is not None
         if (found := self.match(text, marked, only_marked=message.text is None or copied)) is None:
             return None
         command, rest = found
@@ -65,7 +70,7 @@ class CommandRule:
         """Return a command as it was typed, and what follows, if this bot answers it.
 
         ``marked`` is what Telegram marks as a command at the very start of the text. Unlike ``find``, this also works
-        for messages from an export.
+        for messages from an export. Leave out captions that were forwarded or come from an inline bot.
         """
         if marked:
             command, _, bot_name = marked.removeprefix("/").partition("@")

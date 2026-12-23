@@ -80,10 +80,13 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(text):
                 self.assertIsNone(await self.answered(text=text))
 
-    async def test_marked_commands_may_be_forwarded_or_come_from_an_inline_bot(self):
-        # The first search result inserts /help.
-        self.assertEqual(await self.answered(text="/help", via_bot=BOT), ("help", "help", ""))
-        self.assertEqual(await self.answered(text="/help", **FORWARDED), ("help", "help", ""))
+    async def test_marked_commands_may_be_forwarded_or_come_from_an_inline_bot_in_texts_only(self):
+        for copied in [{"via_bot": BOT}, FORWARDED]:
+            with self.subTest(copied=list(copied)):
+                # The first search result inserts /help.
+                self.assertEqual(await self.answered(text="/help", **copied), ("help", "help", ""))
+                # Who forwards a picture does not ask the bot to do something with it.
+                self.assertIsNone(await self.answered(caption="/help", **PHOTO, **copied))
 
     async def test_new_and_edited_messages_only(self):
         for kind, edited in {"message": False, "edited_message": True}.items():
