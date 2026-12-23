@@ -1,6 +1,6 @@
 # AGENTS.md
 
-A Telegram bot built on python-telegram-bot (PTB), with plugins, scheduled jobs and Chinese chat-history search (jieba + MongoDB).
+A Telegram bot built on python-telegram-bot (PTB), with plugins, scheduled jobs and Chinese chat-history search (PostgreSQL).
 
 ## Commits
 
@@ -21,7 +21,7 @@ A Telegram bot built on python-telegram-bot (PTB), with plugins, scheduled jobs 
 
 ## Test and deploy
 
-- Run tests with `uv run --frozen python -m unittest discover -s tests`. They must not need Telegram, MongoDB or network access.
+- Run tests with `uv run --frozen python -m unittest discover -s tests`. They must not need Telegram or network access. Those that need PostgreSQL 19 are skipped unless `TEST_DATABASE_URL` names a throwaway server, as `README.md` explains.
 - Docker Compose is the default deployment; design for it first. Source code is baked into the image, so `./control.sh build` applies code changes and `restart` does not.
 - When config or behavior changes, update `config.sample.json` and `README.md`.
 
