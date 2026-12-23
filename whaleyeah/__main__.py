@@ -9,6 +9,9 @@ from os import PathLike
 from . import app
 from .config import Redactor, Settings, load_settings, set_up_log
 from .feature import Entry, read_entries
+lazy from .features.history.importer import import_history
+from .tg.commands import CommandRule
+lazy from .tool import history_database, own_id, run_tool
 
 
 logger = logging.getLogger(__package__)
@@ -20,12 +23,34 @@ def main(arguments: Sequence[str] | None = None) -> None:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="run the bot until it gets SIGTERM or SIGINT")
-    run.add_argument("-c", "--config", default="/config.json", help="the configuration (default: %(default)s)")
+    importer = commands.add_parser(
+        "import-history", help="add the messages of a Telegram Desktop export to the history in PostgreSQL",
+        description="Add the messages of a Telegram Desktop export to the history in PostgreSQL. The file has to be the export of "
+        "the configured supergroup in the format JSON. The bot may run meanwhile. After an interruption, run the command again.",
+    )
+    importer.add_argument("file", metavar="FILE", help="the export, usually named result.json")
+    importer.add_argument(
+        "--to", metavar="URI", help="the address of the PostgreSQL database (default: database.uri in the configuration)",
+    )
+    importer.add_argument(
+        "--complete", action="store_true",
+        help="the export covers the whole chat: replace all messages from before the group became a supergroup, which are left "
+        "out otherwise",
+    )
+    importer.add_argument(
+        "--skip-sender", metavar="ID", type=int, action="append", default=[],
+        help="leave out the messages of this sender, because an export does not tell who is a bot; can be repeated",
+    )
+    for command in (run, importer):
+        command.add_argument("-c", "--config", default="/config.json", help="the configuration (default: %(default)s)")
     options = parser.parse_args(arguments)
 
     match options.command:
         case "run":
             run_bot(options.config)
+        case "import-history":
+            settings, entries, redact = prepare(options.config, [options.to] if options.to else [])
+            run_tool(run_import(settings, entries, options), redact)
 
 
 def run_bot(path: str | PathLike[str]) -> None:
@@ -37,6 +62,18 @@ def run_bot(path: str | PathLike[str]) -> None:
         # contains the whole token.
         logger.critical("The bot stopped because of an error", exc_info=True)
         raise SystemExit(1) from None
+
+
+async def run_import(settings: Settings, entries: Sequence[Entry], options: argparse.Namespace) -> bool:
+    bots = [own_id(settings), *options.skip_sender]
+    async with history_database(settings, options.to) as database:
+        return await import_history(
+            database, options.file,
+            chats=[settings.database.group_id],
+            commands=CommandRule(app.answered_commands(entries), None),
+            bots=bots,
+            complete=options.complete,
+        )
 
 
 def prepare(path: str | PathLike[str], addresses: Sequence[str] = ()) -> tuple[Settings, list[Entry], Redactor]:

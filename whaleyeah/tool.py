@@ -12,8 +12,9 @@ from typing import Any
 
 import psycopg
 
-from .config import Redactor
-from .storage.status import NotReady
+from .config import Redactor, Settings
+from .storage.database import Database
+from .storage.status import NotReady, names_mongodb
 
 
 PROGRESS_INTERVAL = 10  # seconds
@@ -41,6 +42,25 @@ def run_tool(work: Coroutine[Any, Any, bool], redact: Redactor) -> None:
 
 def say(text: str) -> None:
     print(text, flush=True)
+
+
+def history_database(settings: Settings, address: str | None) -> Database:
+    """Return the PostgreSQL database with this address, or without one that of the configuration."""
+    address = address or settings.database.uri.get_secret_value()
+    if names_mongodb(address):
+        raise Problem("Name the PostgreSQL database with --to, such as --to postgresql://whaleyeah@whaleyeah-postgres/whaleyeah.")
+    try:
+        return Database(address)
+    except ValueError as error:
+        raise Problem(f"The history cannot be opened: {error}") from None
+
+
+def own_id(settings: Settings) -> int:
+    """The id with which the token of the bot begins."""
+    number = settings.token.get_secret_value().partition(":")[0]
+    if not number.isdecimal():
+        raise Problem("The token in the configuration does not begin with the id of the bot.")
+    return int(number)
 
 
 def explain(error: BaseException) -> str:

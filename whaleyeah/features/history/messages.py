@@ -27,6 +27,7 @@ class LeftOut(Enum):
     RICH = "with rich content, of which the text is not read"
     COMMAND = "that are commands for this bot"
     NO_TEXT = "without text or caption"
+    EARLY = "from before the group became a supergroup, which need --complete"  # said by the importer
 
 
 def from_telegram(update: Update, chats: Collection[int], commands: CommandRule, original: str) -> Version | LeftOut:
