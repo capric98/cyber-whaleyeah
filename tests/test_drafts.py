@@ -541,6 +541,20 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
                 await work
             self.assertTrue(cleaned_up.is_set())
 
+    async def test_log_names_only_the_type_of_what_fails_after_a_cancellation(self):
+        async def generate():
+            try:
+                await asyncio.sleep(10)
+            finally:
+                raise RuntimeError("cannot answer this prompt")
+
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2) as stream:
+            asyncio.get_running_loop().call_later(0.01, stream.abort, "blocked")
+            with self.assertLogs("whaleyeah", "WARNING") as log, self.assertRaisesRegex(ReplyUndeliverable, "blocked"):
+                await stream.guard(generate())
+        self.assertRegex("\n".join(log.output), "WARNING.*RuntimeError")
+        self.assertNotIn("prompt", "\n".join(log.output))
+
     async def test_guard_leaves_no_task_behind(self):
         async def fail():
             raise RuntimeError("model failed")

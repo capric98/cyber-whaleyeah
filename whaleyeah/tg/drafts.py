@@ -34,7 +34,8 @@ async def _cancel_and_wait(task: asyncio.Future[Any]) -> None:
     task.cancel()
     await asyncio.wait([task])
     if not task.cancelled() and (error := task.exception()) is not None:
-        logger.warning(f"cancelled work failed: {error}")
+        # Its text may repeat the prompt.
+        logger.warning(f"cancelled work failed with {type(error).__name__}")
 
 
 class RichDraftStream:
