@@ -2,14 +2,13 @@
 
 import unittest
 
-from telegram import ReplyParameters, Update
+from telegram import Update
 
 from fake_telegram import GROUP, PRIVATE_CHAT, FakeTelegram, message
 from whaleyeah.tg.rich_text import (
     complete_markdown_draft,
     extract_message_text,
     reply_rich_message,
-    send_rich_message,
     send_rich_message_draft,
 )
 
@@ -23,42 +22,14 @@ class RichMessageCallTests(unittest.IsolatedAsyncioTestCase):
     def receive(self, text="/openai hi", **fields):
         return Update.de_json({"update_id": 1, "message": message(text, message_id=7, **fields)}, self.bot).message
 
-    async def test_message_is_sent_as_markdown(self):
-        for chat_id in [GROUP["id"], "@channel"]:
-            with self.subTest(chat_id=chat_id):
-                self.telegram.calls.clear()
-                sent = await send_rich_message(self.bot, chat_id=chat_id, markdown="**not closed")
-                self.assertEqual(self.telegram.calls, [
-                    ("sendRichMessage", {"chat_id": chat_id, "rich_message": {"markdown": "**not closed"}}),
-                ])
-                self.assertEqual((sent.id, sent.chat_id, sent.text), (8, GROUP["id"], "Hello"))
-                self.assertIs(sent.get_bot(), self.bot)
-
-    async def test_message_with_every_option(self):
-        await send_rich_message(
-            self.bot, chat_id=42, markdown="Hello", message_thread_id=3, reply_parameters=ReplyParameters(message_id=7),
-            is_rtl=True, skip_entity_detection=False, disable_notification=True,
-        )
-        self.assertEqual(self.telegram.calls, [("sendRichMessage", {
-            "chat_id": 42, "message_thread_id": 3, "reply_parameters": {"message_id": 7}, "disable_notification": True,
-            "rich_message": {"markdown": "Hello", "is_rtl": True, "skip_entity_detection": False},
-        })])
-
     async def test_draft_is_sent_with_completed_markdown(self):
-        self.assertIs(await send_rich_message_draft(self.bot, chat_id=42, draft_id=5, markdown="**not closed"), True)
-        self.assertEqual(self.telegram.calls, [
-            ("sendRichMessageDraft", {"chat_id": 42, "draft_id": 5, "rich_message": {"markdown": "**not closed**"}}),
-        ])
-
-    async def test_draft_with_every_option(self):
-        await send_rich_message_draft(
-            self.bot, chat_id=42, draft_id=5, markdown="Hello", message_thread_id=3,
-            is_rtl=False, skip_entity_detection=True, future_option=1,
-        )
-        self.assertEqual(self.telegram.calls, [("sendRichMessageDraft", {
-            "chat_id": 42, "draft_id": 5, "message_thread_id": 3, "future_option": 1,
-            "rich_message": {"markdown": "Hello", "is_rtl": False, "skip_entity_detection": True},
-        })])
+        for topic in [{}, {"message_thread_id": 3}]:
+            with self.subTest(topic):
+                self.telegram.calls.clear()
+                await send_rich_message_draft(self.bot, chat_id=42, draft_id=5, markdown="**not closed", **topic)
+                self.assertEqual(self.telegram.calls, [("sendRichMessageDraft", {
+                    "chat_id": 42, "draft_id": 5, "rich_message": {"markdown": "**not closed**"}, **topic,
+                })])
 
     async def test_reply_goes_where_the_message_came_from(self):
         for place, fields, parameters in [
@@ -70,22 +41,13 @@ class RichMessageCallTests(unittest.IsolatedAsyncioTestCase):
         ]:
             with self.subTest(place):
                 self.telegram.calls.clear()
-                sent = await reply_rich_message(self.receive(**fields), markdown="Hello")
+                sent = await reply_rich_message(self.receive(**fields), markdown="**not closed")
                 self.assertEqual(self.telegram.calls, [("sendRichMessage", {
                     "chat_id": GROUP["id"], "reply_parameters": {"message_id": 7},
-                    "rich_message": {"markdown": "Hello"}, **parameters,
+                    "rich_message": {"markdown": "**not closed"}, **parameters,
                 })])
-                self.assertEqual(sent.id, 8)
-
-    async def test_reply_with_options_of_its_own(self):
-        received = self.receive(direct_messages_topic={"topic_id": 9}, business_connection_id="b1")
-        await reply_rich_message(
-            received, markdown="Hello", is_rtl=True, skip_entity_detection=True,
-            direct_messages_topic_id=10, business_connection_id="b2",
-        )
-        [parameters] = self.telegram.sent("sendRichMessage")
-        self.assertEqual(parameters["rich_message"], {"markdown": "Hello", "is_rtl": True, "skip_entity_detection": True})
-        self.assertEqual((parameters["direct_messages_topic_id"], parameters["business_connection_id"]), (10, "b2"))
+                self.assertEqual((sent.id, sent.chat_id, sent.text), (8, GROUP["id"], "Hello"))
+                self.assertIs(sent.get_bot(), self.bot)
 
 
 class PlainTextTests(unittest.TestCase):

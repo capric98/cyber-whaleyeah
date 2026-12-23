@@ -5,7 +5,6 @@ from typing import Any
 from telegram import Bot, Message, ReplyParameters
 
 
-InputRichMessage = dict[str, Any]
 RICH_MESSAGE_MAX_LENGTH = 32768
 
 _FENCED_CODE_RE = re.compile(r"(^|\n)(`{3,}|~{3,})")
@@ -100,98 +99,25 @@ def complete_markdown_draft(markdown: str) -> str:
     return completed
 
 
-def markdown_to_rich_message(
-    markdown: str,
-    *,
-    draft: bool = False,
-    is_rtl: bool | None = None,
-    skip_entity_detection: bool | None = None,
-) -> InputRichMessage:
-    rich_message: InputRichMessage = {
-        "markdown": complete_markdown_draft(markdown) if draft else markdown,
-    }
-    if is_rtl is not None:
-        rich_message["is_rtl"] = is_rtl
-    if skip_entity_detection is not None:
-        rich_message["skip_entity_detection"] = skip_entity_detection
-    return rich_message
-
-
 async def send_rich_message_draft(
-    bot: Bot,
-    *,
-    chat_id: int,
-    draft_id: int,
-    markdown: str,
-    message_thread_id: int | None = None,
-    is_rtl: bool | None = None,
-    skip_entity_detection: bool | None = None,
-    **api_kwargs: Any,
-) -> bool:
-    data = {
+    bot: Bot, *, chat_id: int, draft_id: int, markdown: str, message_thread_id: int | None = None,
+) -> None:
+    await bot._post("sendRichMessageDraft", data={  # type: ignore[attr-defined]
         "chat_id": chat_id,
         "draft_id": draft_id,
         "message_thread_id": message_thread_id,
-        "rich_message": markdown_to_rich_message(
-            markdown,
-            draft=True,
-            is_rtl=is_rtl,
-            skip_entity_detection=skip_entity_detection,
-        ),
-        **api_kwargs,
-    }
-    return bool(await bot._post("sendRichMessageDraft", data=data))  # type: ignore[attr-defined]
+        "rich_message": {"markdown": complete_markdown_draft(markdown)},
+    })
 
 
-async def send_rich_message(
-    bot: Bot,
-    *,
-    chat_id: int | str,
-    markdown: str,
-    message_thread_id: int | None = None,
-    reply_parameters: ReplyParameters | dict[str, Any] | None = None,
-    is_rtl: bool | None = None,
-    skip_entity_detection: bool | None = None,
-    **api_kwargs: Any,
-) -> Message:
-    data = {
-        "chat_id": chat_id,
-        "message_thread_id": message_thread_id,
-        "reply_parameters": reply_parameters,
-        "rich_message": markdown_to_rich_message(
-            markdown,
-            is_rtl=is_rtl,
-            skip_entity_detection=skip_entity_detection,
-        ),
-        **api_kwargs,
-    }
-    result = await bot._post("sendRichMessage", data=data)  # type: ignore[attr-defined]
+async def reply_rich_message(message: Message, *, markdown: str) -> Message:
+    bot, topic = message.get_bot(), message.direct_messages_topic
+    result = await bot._post("sendRichMessage", data={  # type: ignore[attr-defined]
+        "chat_id": message.chat_id,
+        "message_thread_id": message.message_thread_id,
+        "direct_messages_topic_id": topic and topic.topic_id,
+        "business_connection_id": message.business_connection_id,
+        "reply_parameters": ReplyParameters(message_id=message.id),
+        "rich_message": {"markdown": markdown},
+    })
     return Message.de_json(result, bot)
-
-
-async def reply_rich_message(
-    message: Message,
-    *,
-    markdown: str,
-    is_rtl: bool | None = None,
-    skip_entity_detection: bool | None = None,
-    **api_kwargs: Any,
-) -> Message:
-    direct_messages_topic = getattr(message, "direct_messages_topic", None)
-    if direct_messages_topic is not None:
-        api_kwargs.setdefault("direct_messages_topic_id", direct_messages_topic.topic_id)
-
-    business_connection_id = getattr(message, "business_connection_id", None)
-    if business_connection_id is not None:
-        api_kwargs.setdefault("business_connection_id", business_connection_id)
-
-    return await send_rich_message(
-        message.get_bot(),
-        chat_id=message.chat_id,
-        markdown=markdown,
-        message_thread_id=getattr(message, "message_thread_id", None),
-        reply_parameters=ReplyParameters(message_id=message.id),
-        is_rtl=is_rtl,
-        skip_entity_detection=skip_entity_detection,
-        **api_kwargs,
-    )
