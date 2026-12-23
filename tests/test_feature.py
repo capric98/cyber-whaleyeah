@@ -30,9 +30,9 @@ class EntryTests(unittest.TestCase):
         return read_entries(Settings.model_validate({"token": "1:a", "database": database, **settings}))
 
     def complaints(self, **settings):
-        """Return what is said about a configuration, and check that only the basics are left of it."""
+        """Return what is said about a configuration, and check that only what is always enabled is left of it."""
         entries, complaints = self.read(**settings)
-        self.assertEqual([entry.key for entry in entries], ["basics"])
+        self.assertEqual([entry.key for entry in entries], ["basics", "megaphone"])
         self.assertNotIn(SECRET, "\n".join(complaints))
         return complaints
 
@@ -45,11 +45,12 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(
             [(entry.key, entry.listed_as) for entry in entries],
             [("basics", None), ("plugins.other", "other"), ("plugins.second", "second"), ("plugins.echo", "echo"),
-             ("jobs.clock", None)],
+             ("megaphone", None), ("jobs.clock", None)],
         )
-        self.assertEqual(entries[3].settings.api_key.get_secret_value(), SECRET)
-        self.assertEqual(entries[4].settings.room, 5)
-        self.assertEqual((entries[4].schedule.method, entries[4].schedule.model_extra), ("run_repeating", {"interval": 60}))
+        echo, _, clock = entries[3:]
+        self.assertEqual(echo.settings.api_key.get_secret_value(), SECRET)
+        self.assertEqual(clock.settings.room, 5)
+        self.assertEqual((clock.schedule.method, clock.schedule.model_extra), ("run_repeating", {"interval": 60}))
 
     def test_command_is_the_configured_one_or_that_of_the_entry_or_the_default(self):
         for name, values, command in [
@@ -61,7 +62,7 @@ class EntryTests(unittest.TestCase):
             with self.subTest(name=name, values=values):
                 entries, complaints = self.read(plugins={name: values})
                 self.assertEqual(complaints, [])
-                self.assertEqual([entry.settings.command_names for entry in entries], [("start", "help"), (command,)])
+                self.assertEqual(entries[1].settings.command_names, (command,))
 
     def test_command_has_to_be_possible_in_telegram(self):
         for command in ["", "/say", "say-it", "说", "say\n", "x" * 33, 7, None]:
@@ -91,7 +92,7 @@ class EntryTests(unittest.TestCase):
             plugins={"echo": {"command": SECRET}, "other": {}},
             jobs={"clock": {"type": "once", "when": 5, "settings": {"room": SECRET}}},
         )
-        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.other"])
+        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.other", "megaphone"])
         self.assertEqual([complaint.partition(": ")[0] for complaint in complaints], [
             "plugins.echo.command", "jobs.clock.settings.room",
         ])
@@ -109,7 +110,7 @@ class EntryTests(unittest.TestCase):
             plugins={"echo": {"apikey": SECRET}},
             jobs={"clock": {"type": "once", "when": 5, "settings": {"room": 5, "rooms": [SECRET]}}},
         )
-        self.assertEqual(len(entries), 3)
+        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.echo", "megaphone", "jobs.clock"])
         self.assertEqual(complaints, ["plugins.echo.apikey: unknown key", "jobs.clock.settings.rooms: unknown key"])
 
     def test_schedule_has_to_suit_its_type(self):
@@ -128,7 +129,9 @@ class EntryTests(unittest.TestCase):
         entries, complaints = self.read(plugins={
             "echo": {}, "other": {"command": "ECHO"}, "mine": {"__module_name__": "echo", "command": "help"},
         })
-        self.assertEqual(len(entries), 4)  # The first one answers.
+        self.assertEqual(  # The first one answers.
+            [entry.key for entry in entries], ["basics", "plugins.echo", "plugins.other", "plugins.mine", "megaphone"],
+        )
         self.assertEqual(complaints, [
             "plugins.other.command: plugins.echo already answers this command",
             "plugins.mine.command: basics already answers this command",
@@ -137,12 +140,15 @@ class EntryTests(unittest.TestCase):
     def test_only_what_is_enabled_is_imported(self):
         with patch.object(feature, "import_module", wraps=feature.import_module) as load:
             self.read(plugins={"echo": {}})
-        self.assertEqual([call.args[0] for call in load.call_args_list], [".features.basics", ".features.fake_echo"])
+        self.assertEqual(
+            [call.args[0] for call in load.call_args_list],
+            [".features.basics", ".features.fake_echo", ".features.megaphone"],
+        )
 
     def test_feature_that_cannot_be_imported_is_disabled(self):
         with patch.dict(feature.PLUGINS, {"broken": "no_such_module"}):
             entries, [complaint] = self.read(plugins={"broken": {}, "echo": {}})
-        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.echo"])
+        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.echo", "megaphone"])
         self.assertRegex(complaint, r"^plugins\.broken: cannot be loaded because of ModuleNotFoundError: .*no_such_module")
 
 

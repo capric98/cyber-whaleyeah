@@ -15,7 +15,6 @@ from telegram.constants import ParseMode
 from telegramify_markdown import markdownify
 
 from .database import mob
-from .megaphone import _megaphone_callback
 
 
 __LOCATE_COMMAND__ = "/portal"
@@ -103,9 +102,6 @@ async def _iwaku_history_callback(update: Update, context: ContextTypes.DEFAULT_
     if msg:
         if msg.text:
             text = msg.text
-            if text.startswith("/"):
-                if await _megaphone_callback(update, context):
-                    return
         else:
             text = msg.caption
             if msg.audio: prefix = ["[音乐]", " "]
@@ -274,6 +270,3 @@ async def _iwaku_locate_callback(update: Update, context: ContextTypes.DEFAULT_T
             )
         except:
             pass
-
-    else:
-        await _megaphone_callback(update, context)
