@@ -1,16 +1,11 @@
 """Search recorded and imported messages in a fake history."""
 
-from datetime import UTC, datetime
-from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, patch
-
-from telegram import Chat, InlineQuery, Message, Update, User
+from unittest.mock import patch
 
 from database import recover
-from fake_database import FakeHistory
-from fake_telegram import FakeTelegram
-from whaleyeah import iwaku
+from fake_bot import BotTestCase
+from fake_telegram import MEMBER
 from whaleyeah.database import init_database, mob
 
 
@@ -23,22 +18,13 @@ GROUPS = [
 ]
 
 
-class SearchScopeTests(unittest.IsolatedAsyncioTestCase):
+class SearchScopeTests(BotTestCase):
     async def asyncSetUp(self):
-        self.telegram = FakeTelegram()
-        self.bot = await self.telegram.make_bot()
-        self.history = FakeHistory()
-        for patcher in [
-            patch.dict(mob.__dict__, {"_history": self.history}),
-            patch.object(iwaku, "_has_iwaku_privilege", AsyncMock(return_value=True)),
-        ]:
-            patcher.start()
-            self.addCleanup(patcher.stop)
+        await self.start_bot()
 
     async def record(self, message_id, chat_id, user_id, text, kind="message"):
-        chat = Chat(chat_id, Chat.PRIVATE if chat_id > 0 else Chat.SUPERGROUP)
-        message = Message(message_id, datetime.now(UTC), chat, from_user=User(user_id, "User", False), text=text)
-        await iwaku.iwaku_history_handler().callback(Update(message_id, **{kind: message}), SimpleNamespace())
+        chat = {"id": chat_id, "type": "private" if chat_id > 0 else "supergroup"}
+        await self.send(text, kind=kind, message_id=message_id, chat=chat, sender={**MEMBER, "id": user_id})
 
     def import_message(self, message_id, exported_id, user_id, text):
         self.history.documents.append(recover.history_document({
@@ -46,14 +32,8 @@ class SearchScopeTests(unittest.IsolatedAsyncioTestCase):
             "from": "张三", "from_id": f"user{user_id}", "text": text,
         }, exported_id))
 
-    async def search(self, words):
-        self.telegram.calls.clear()
-        update = Update(1, inline_query=InlineQuery("1", User(42, "Admin", False), words, ""))
-        update.set_bot(self.bot)
-        update.inline_query.set_bot(self.bot)
-        await iwaku.iwaku_inline_handler().callback(update, SimpleNamespace(bot=self.bot))
-        [answer] = self.telegram.sent("answerInlineQuery")
-        info, *found = answer["results"]
+    async def find(self, words):
+        info, *found = await self.search(words)
         return info["title"], {result["title"] for result in found}
 
     async def test_only_the_configured_group_is_searched(self):
@@ -74,14 +54,14 @@ class SearchScopeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.history.documents), 8)
 
             with self.subTest(group_id=group_id), patch.dict(mob.__dict__, {"_GROUP_ID": group_id}):
-                info, found = await self.search("天气")
+                info, found = await self.find("天气")
                 self.assertEqual(found, {
                     "今天天气很好 in the group", "今天天气很好 imported",
                     "今天天气很好 by that member", "今天天气很好 by that member, imported",
                 })
                 self.assertIn("Find 4 records", info)
 
-                info, found = await self.search("private")
+                info, found = await self.find("private")
                 self.assertEqual(found, set())
                 self.assertIn("Find 0 records", info)
 

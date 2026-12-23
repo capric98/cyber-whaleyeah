@@ -13,7 +13,7 @@ import httpx2
 from fake_database import FakeHistory
 from fake_server import built_applications, configured
 from fake_telegram import ADMIN, FakeTelegram, message
-from whaleyeah import app, iwaku
+from whaleyeah import app
 from whaleyeah.__main__ import prepare
 from whaleyeah.database import mob
 from whaleyeah.tg import delivery
@@ -37,7 +37,6 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         for patcher in [
             patch("whaleyeah.database.AsyncIOMotorClient", return_value=mongo),
             patch.dict(mob.__dict__),
-            patch.dict(iwaku._iwaku_uid_whitelist, clear=True),
             patch.object(delivery, "_CHAT_MESSAGE_GAP", 0.0),
             patch.object(delivery, "_GROUP_MESSAGE_GAP", 0.0),
         ]:

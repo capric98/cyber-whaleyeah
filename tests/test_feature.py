@@ -32,7 +32,7 @@ class EntryTests(unittest.TestCase):
     def complaints(self, **settings):
         """Return what is said about a configuration, and check that only what is always enabled is left of it."""
         entries, complaints = self.read(**settings)
-        self.assertEqual([entry.key for entry in entries], ["basics", "megaphone"])
+        self.assertEqual([entry.key for entry in entries], ["basics", "history", "megaphone"])
         self.assertNotIn(SECRET, "\n".join(complaints))
         return complaints
 
@@ -45,9 +45,9 @@ class EntryTests(unittest.TestCase):
         self.assertEqual(
             [(entry.key, entry.listed_as) for entry in entries],
             [("basics", None), ("plugins.other", "other"), ("plugins.second", "second"), ("plugins.echo", "echo"),
-             ("megaphone", None), ("jobs.clock", None)],
+             ("history", "iwaku"), ("megaphone", None), ("jobs.clock", None)],
         )
-        echo, _, clock = entries[3:]
+        echo, *_, clock = entries[3:]
         self.assertEqual(echo.settings.api_key.get_secret_value(), SECRET)
         self.assertEqual(clock.settings.room, 5)
         self.assertEqual((clock.schedule.method, clock.schedule.model_extra), ("run_repeating", {"interval": 60}))
@@ -92,7 +92,7 @@ class EntryTests(unittest.TestCase):
             plugins={"echo": {"command": SECRET}, "other": {}},
             jobs={"clock": {"type": "once", "when": 5, "settings": {"room": SECRET}}},
         )
-        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.other", "megaphone"])
+        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.other", "history", "megaphone"])
         self.assertEqual([complaint.partition(": ")[0] for complaint in complaints], [
             "plugins.echo.command", "jobs.clock.settings.room",
         ])
@@ -110,7 +110,7 @@ class EntryTests(unittest.TestCase):
             plugins={"echo": {"apikey": SECRET}},
             jobs={"clock": {"type": "once", "when": 5, "settings": {"room": 5, "rooms": [SECRET]}}},
         )
-        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.echo", "megaphone", "jobs.clock"])
+        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.echo", "history", "megaphone", "jobs.clock"])
         self.assertEqual(complaints, ["plugins.echo.apikey: unknown key", "jobs.clock.settings.rooms: unknown key"])
 
     def test_schedule_has_to_suit_its_type(self):
@@ -130,7 +130,8 @@ class EntryTests(unittest.TestCase):
             "echo": {}, "other": {"command": "ECHO"}, "mine": {"__module_name__": "echo", "command": "help"},
         })
         self.assertEqual(  # The first one answers.
-            [entry.key for entry in entries], ["basics", "plugins.echo", "plugins.other", "plugins.mine", "megaphone"],
+            [entry.key for entry in entries],
+            ["basics", "plugins.echo", "plugins.other", "plugins.mine", "history", "megaphone"],
         )
         self.assertEqual(complaints, [
             "plugins.other.command: plugins.echo already answers this command",
@@ -142,13 +143,13 @@ class EntryTests(unittest.TestCase):
             self.read(plugins={"echo": {}})
         self.assertEqual(
             [call.args[0] for call in load.call_args_list],
-            [".features.basics", ".features.fake_echo", ".features.megaphone"],
+            [".features.basics", ".features.fake_echo", ".features.history", ".features.megaphone"],
         )
 
     def test_feature_that_cannot_be_imported_is_disabled(self):
         with patch.dict(feature.PLUGINS, {"broken": "no_such_module"}):
             entries, [complaint] = self.read(plugins={"broken": {}, "echo": {}})
-        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.echo", "megaphone"])
+        self.assertEqual([entry.key for entry in entries], ["basics", "plugins.echo", "history", "megaphone"])
         self.assertRegex(complaint, r"^plugins\.broken: cannot be loaded because of ModuleNotFoundError: .*no_such_module")
 
 

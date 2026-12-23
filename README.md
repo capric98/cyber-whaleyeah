@@ -68,8 +68,8 @@ streamed draft rate limits.
 
 The Gemini and OpenAI-compatible commands require the sender to be an
 administrator of at least one chat in the plugin's `whitelist_chat` list.
-Each plugin caches a chat's administrator list for five minutes, so role
-changes can take up to five minutes to take effect. If Telegram times out,
+The bot remembers a chat's administrators for five minutes, so role changes can
+take up to five minutes to take effect. If Telegram times out,
 the bot retries once. A failed lookup leaves other chats eligible and is
 never cached. If no chat confirms access, the bot skips that command.
 
@@ -118,6 +118,10 @@ inline queries to the bot. The search covers only this group, including its
 imported history. `IWAKU_GROUP_ID` must be the numeric chat id, such as
 `-1001145141919`. The bot refuses to start with anything else, such as an
 @username.
+
+The bot records texts and captions that people write. It leaves out forwards,
+messages sent through inline bots or as a channel or the group itself, and
+commands that it answers. Commands for other bots are recorded.
 
 A message is found if it contains all words of the query. The former option
 `use_text_search`, with which one word was enough, no longer has any effect and

@@ -98,7 +98,6 @@ class StartAndStopTests(BotTestCase):
         for name, patcher, closed in [
             ("database", patch.object(app, "init_database_indexes", **broken), []),
             ("bot", patch.object(app, "build_application", **broken), ["HTTP client"]),
-            ("history", patch.object(app, "iwaku_inline_handler", **broken), RESOURCES),
             ("jobs", patch.object(JobQueue, "start", **broken), RESOURCES),
         ]:
             with self.subTest(name), patcher:
@@ -255,7 +254,7 @@ class FeatureTests(BotTestCase):
         self.assertEqual(handled, ["hello"])
         self.assertEqual(observed, ["/start", "/echo", "hello"])
         self.assertEqual(observed_too, observed)
-        self.assertEqual(self.history.documents, [])  # At most one handler answers, and this one took the text.
+        self.assertEqual([document["text"] for document in self.history.documents], ["hello"])  # another observer
 
     async def test_feature_that_fails_is_disabled(self):
         closed = AsyncMock()

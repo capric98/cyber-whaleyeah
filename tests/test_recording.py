@@ -1,11 +1,12 @@
 """Check which messages are recorded, and what is stored of them."""
 
-import contextlib
 from datetime import UTC, datetime
 import json
+import threading
 import unittest
 from unittest.mock import AsyncMock, patch
 
+import jieba
 from telegram import Update
 
 from fake_bot import BotTestCase
@@ -22,6 +23,15 @@ FILE = {"file_id": "1", "file_unique_id": "1"}
 PICTURE = {**FILE, "width": 90, "height": 90}
 CLIP = {**PICTURE, "duration": 3}
 SOUND = {**FILE, "duration": 3}
+
+
+class DictionaryTests(BotTestCase):
+    async def test_dictionary_is_loaded_in_a_thread_before_the_first_update(self):
+        threads = []
+        with patch.object(jieba, "initialize", lambda: threads.append(threading.current_thread())):
+            await self.start_bot()
+        [thread] = threads
+        self.assertIsNot(thread, threading.main_thread())
 
 
 class RecordingTests(BotTestCase):
@@ -71,6 +81,8 @@ class RecordingTests(BotTestCase):
         for reason, fields in {
             "command": {"text": "/help"},
             "forbidden command": {"text": "/openai 今天天气", "sender": MEMBER},
+            "command in a caption": {"text": None, "caption": "/openai 今天天气", "photo": [PICTURE], "sender": MEMBER},
+            "command for a line": {"text": "/拍 天气"},
             "bot": {"sender": OTHER_BOT},
             "anonymous administrator": {"sender": GROUP_BOT, "sender_chat": GROUP},
             "channel in the group": {"sender": CHANNEL_BOT, "sender_chat": CHANNEL},
@@ -84,9 +96,21 @@ class RecordingTests(BotTestCase):
                 self.assertEqual(self.history.documents, [])
 
     async def test_channel_post_is_left_out(self):
-        with contextlib.suppress(AttributeError):  # which is how it is left out today
-            await self.send("今天天气很好", kind="channel_post", chat=CHANNEL, sender=None, sender_chat=CHANNEL)
+        await self.send("今天天气很好", kind="channel_post", chat=CHANNEL, sender=None, sender_chat=CHANNEL)
         self.assertEqual(self.history.documents, [])
+
+    async def test_command_that_this_bot_does_not_answer_is_stored(self):
+        for fields, text in [
+            ({"text": "/weather 天气"}, "/weather 天气"),
+            ({"text": "/help@other_bot 天气"}, "/help@other_bot 天气"),
+            ({"text": "天气 /help"}, "天气 /help"),
+            ({"caption": "/weather 天气", "photo": [PICTURE]}, "[图片] /weather 天气"),
+            ({"caption": "/拍 天气", "photo": [PICTURE]}, "[图片] /拍 天气"),  # This works only in texts.
+        ]:
+            with self.subTest(text):
+                self.history.documents.clear()
+                await self.send(**fields)
+                self.assertEqual(self.stored("text"), [(text,)])
 
     async def test_edit_replaces_only_the_stored_version_of_the_same_message(self):
         # Every chat counts its messages from 1.

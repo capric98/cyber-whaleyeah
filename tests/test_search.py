@@ -7,6 +7,7 @@ from unittest.mock import patch
 from database import recover
 from fake_bot import BotTestCase
 from fake_telegram import ADMIN, BOT, GROUP, MEMBER, PRIVATE_CHAT, shown
+from whaleyeah.tg import access
 
 
 PHOTO = {"photo": [{"file_id": "photo", "file_unique_id": "photo", "width": 90, "height": 90}]}
@@ -70,12 +71,12 @@ class SearchTests(BotTestCase):
         # Exports give negative ids to messages from before the group became a supergroup.
         self.history.documents.append(recover.history_document({
             "id": -5, "type": "message", "date_unixtime": "1577836800",
-            "from": "张三", "from_id": "user43", "text": "天气 < 0 & 下雪",
+            "from": "张三 & 李四", "from_id": "user43", "text": "天气 < 0 & 下雪",
         }, 1145141919))
         _, result = await self.search("天气")
         self.assertEqual(result["title"], "天气 < 0 & 下雪")
         content = result["input_message_content"]
-        self.assertEqual(content["message_text"], "天气 &lt; 0 &amp; 下雪<a>「From 张三」</a>")
+        self.assertEqual(content["message_text"], "天气 &lt; 0 &amp; 下雪<a>「From 张三 &amp; 李四」</a>")
         self.assertEqual(content["parse_mode"].upper(), "HTML")
 
     async def test_query_without_words_gets_no_answer(self):
@@ -89,7 +90,7 @@ class SearchTests(BotTestCase):
         self.assertIsNone(await self.search("天气", MEMBER))
         self.telegram.results["getChatAdministrators"][0]["user"] = MEMBER
         for seconds, administrator, other in [(290, ADMIN, MEMBER), (310, MEMBER, ADMIN)]:
-            with self.subTest(seconds=seconds), patch("time.monotonic", lambda: monotonic() + seconds):
+            with self.subTest(seconds=seconds), patch.object(access, "monotonic", lambda: monotonic() + seconds):
                 self.assertIsNotNone(await self.search("天气", administrator))
                 self.assertIsNone(await self.search("天气", other))
 
@@ -121,11 +122,14 @@ class PickedResultTests(BotTestCase):
         self.telegram.errors["sendMessage"] = "Bad Request: message to be replied not found"
         attempts = await self.send(self.command, via_bot=BOT)
         self.assertEqual(len(attempts), 1)
+        self.assertEqual(len(self.telegram.sent("deleteMessage")), 1)
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*Message to be replied not found")
 
     async def test_reply_is_sent_even_if_the_command_cannot_be_deleted(self):
         self.telegram.errors["deleteMessage"] = "Bad Request: message can't be deleted"
         [quote] = await self.send(self.command, via_bot=BOT)
         self.assertEqual(quote["reply_parameters"], {"chat_id": GROUP["id"], "message_id": 7})
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*Message can't be deleted")
 
 
 if __name__ == "__main__":

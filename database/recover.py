@@ -19,7 +19,7 @@ import jieba
 from telegram import Chat, Message, Update, User
 
 from whaleyeah.database import init_database, init_database_indexes, mob
-from whaleyeah.iwaku import trim_tokens
+from whaleyeah.features.history.words import trim_tokens
 
 
 BATCH_SIZE = 5000

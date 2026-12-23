@@ -95,6 +95,7 @@ class RoutingTests(BotTestCase):
     async def test_debug_plugins_answer_before_the_history(self):
         await self.start_bot(plugins={"chatterbox": {}, "inlineexample": {}})
         details, greeting = await self.send("hi", message_id=7)
+        self.assertEqual([document["text"] for document in self.history.documents], ["hi"])
         for detail in [f"chat_id = {GROUP["id"]}", "msg_id = 7", "from_user = 42", "content = hi"]:
             self.assertIn(detail, shown(details))
         self.assertEqual(greeting["chat_id"], GROUP["id"])
