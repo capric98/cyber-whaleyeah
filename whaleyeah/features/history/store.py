@@ -13,8 +13,8 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 from psycopg.rows import class_row, scalar_row
 
-from whaleyeah.features.history.rules import NearCondition, first_search, second_search
-from whaleyeah.storage.database import Database
+from ...storage.database import Database
+from .rules import NearCondition, first_search, second_search
 
 
 PAGE = 20
