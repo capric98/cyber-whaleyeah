@@ -152,13 +152,14 @@ class DifferenceTests(VerifyTestCase):
 
     async def test_shapes_of_the_past(self):
         self.mongodb.insert(*[example["document"] for example in examples()])
-        self.export(exported(101, "今天天气很好"))
+        # The last one has the same id as an old import by chance: every account numbers the early messages in its own way.
+        self.export(exported(101, "今天天气很好"), exported(-999999890, "unrelated"))
         await self.copy()
         await self.import_export()
         self.assertTrue(await self.verify())
         self.assert_reported(
             "10 belong into the history", "7 imported by the old script", "2 in chats that are not configured",
-            "So the tables should have 6 messages: 5 as recorded, 1 as exported.",
+            "So the tables should have 7 messages: 5 as recorded, 2 as exported.",
             "4 documents of old imports have no message in the export, and stay behind: 102, 103, 103, 104",
             "1 documents of old imports are from before the group became a supergroup, and stay behind. "
             "The export may have them with other ids: -999999890",
@@ -538,6 +539,10 @@ class NewBotTests(VerifyTestCase):
             (change_original("data = jsonb_set(data::jsonb, '{update_id}', '7')::json", 4), 4, False),
             (change_original("data = jsonb_set(data::jsonb, '{update_id}', '7')::json", 50), 50, False),
             (change_original("revision = 1", 4), 4, False),
+            # A later original has to be a version of the message, also below an imported row.
+            (change_original("data = '{}'", 70), 70, False),
+            (change_original("data = jsonb_set(data::jsonb, '{message,message_id}', '20')::json", 70), 70, False),
+            (change_original("revision = 102", 70), 70, False),
             # Only an imported row can have the name from an import before.
             (change("sender_name = 'x'", 6), 6, True),
             (change("sender_name = 'x'", 4), 4, True),
