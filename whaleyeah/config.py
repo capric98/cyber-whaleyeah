@@ -301,10 +301,18 @@ class _RedactingFormatter(logging.Formatter):
         return self._redact(super().format(record))
 
 
+def _hide_updates(record: logging.LogRecord) -> bool:
+    """PTB quotes updates that it cannot read, together with the messages in them."""
+    if record.name.startswith("telegram.") and "Received data was" in str(record.msg) and record.args:
+        record.args = ("not logged",)
+    return True
+
+
 def set_up_log(level: int, redact: Redactor) -> None:
     """Log to stderr. The level is that of the program itself, because at debug level libraries log messages and prompts."""
     handler = logging.StreamHandler()
     handler.setFormatter(_RedactingFormatter(redact))
+    handler.addFilter(_hide_updates)
     # Another handler, set up by a library, would log secrets.
     logging.basicConfig(level=max(level, logging.INFO), handlers=[handler], force=True)
     for library in ("httpx", "httpx2", "psycopg.pool"):  # They log every request.

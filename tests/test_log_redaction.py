@@ -1,14 +1,19 @@
 """Check that the bot token, and what users write, stay out of the logs."""
 
+import asyncio
 import io
+import json
 import logging
 import unittest
 
 from telegram.error import InvalidToken
+from telegram.ext._utils.webhookhandler import WebhookAppClass
+from tornado.testing import AsyncHTTPTestCase
 
 from fake_bot import BotTestCase
-from fake_server import start_server
-from fake_telegram import TOKEN
+from fake_server import configured, start_server
+from fake_telegram import TOKEN, FakeTelegram
+from whaleyeah.__main__ import prepare
 
 
 FILE_URL = f"https://api.telegram.org/file/bot{TOKEN}/photos/file_1.jpg"
@@ -27,6 +32,35 @@ class ContentLogTests(BotTestCase):
     async def test_debug_plugin_does_not_log_messages(self):
         await self.start_bot(log_level="debug", plugins={"chatterbox": {}})
         await self.send("whales like privacy")
+        self.assertNotIn("privacy", self.log.getvalue())
+
+
+class UnreadableUpdateTests(AsyncHTTPTestCase):
+    """python-telegram-bot cannot read an update if Telegram changes the form of something."""
+
+    update = {"update_id": 1, "message": "whales like privacy"}
+
+    def setUp(self):
+        self.telegram, self.log = FakeTelegram(), io.StringIO()
+        prepare(self.enterContext(configured(self.telegram, self.log)))
+        super().setUp()
+
+    def get_app(self):
+        self.bot = self.io_loop.run_sync(self.telegram.make_bot)
+        return WebhookAppClass("/bot", self.bot, asyncio.Queue())
+
+    def test_update_from_a_webhook_is_not_logged(self):
+        self.fetch("/bot", method="POST", body=json.dumps(self.update), headers={"Content-Type": "application/json"})
+        self.check_log()
+
+    def test_update_from_polling_is_not_logged(self):
+        self.telegram.add_update(self.update)
+        with self.assertRaises(Exception):
+            self.io_loop.run_sync(self.bot.get_updates)
+        self.check_log()
+
+    def check_log(self):
+        self.assertRegex(self.log.getvalue(), r"\[CRITICAL\].* Received data was:? 'not logged'\nTraceback")
         self.assertNotIn("privacy", self.log.getvalue())
 
 
