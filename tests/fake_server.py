@@ -24,7 +24,7 @@ def configured(telegram, log, *, database=None, **settings):
     database = {
         "uri": "mongodb://127.0.0.1", "db_name": "whaleyeah", "IWAKU_GROUP_ID": -1001145141919, **(database or {}),
     }
-    loggers = [logging.getLogger(name) for name in [None, "whaleyeah", "httpx", "httpx2", "pymongo"]]
+    loggers = [logging.getLogger(name) for name in [None, "whaleyeah", "httpx", "httpx2", "psycopg.pool", "pymongo"]]
     levels = [logger.level for logger in loggers]
     with (
         TemporaryDirectory() as folder,

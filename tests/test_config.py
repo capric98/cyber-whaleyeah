@@ -329,7 +329,7 @@ class LogTests(ConfigTestCase):
     @contextlib.contextmanager
     def log(self, level, *handlers):
         """Set the log up, although it has these handlers already, and give what goes to stderr."""
-        loggers = [logging.getLogger(name) for name in [None, "whaleyeah", "httpx", "httpx2"]]
+        loggers = [logging.getLogger(name) for name in [None, "whaleyeah", "httpx", "httpx2", "psycopg.pool"]]
         before = [logger.level for logger in loggers]
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr), patch.object(logging.getLogger(), "handlers", list(handlers)):
@@ -341,13 +341,14 @@ class LogTests(ConfigTestCase):
                     logger.setLevel(level_before)
 
     def test_the_level_is_that_of_the_program(self):
-        for level, program, library, http in [
+        for level, program, library, talkative in [
             ("NOTSET", "DEBUG", "INFO", "WARNING"), ("DEBUG", "DEBUG", "INFO", "WARNING"), ("INFO", "INFO", "INFO", "WARNING"),
             ("WARNING", "WARNING", "WARNING", "WARNING"), ("ERROR", "ERROR", "ERROR", "ERROR"),
         ]:
             with self.subTest(level), self.log(logging.getLevelNamesMapping()[level]):
                 for name, expected in {
-                    "whaleyeah.app": program, "telegram.Bot": library, "openai": library, "httpx": http, "httpx2": http,
+                    "whaleyeah.app": program, "telegram.Bot": library, "openai": library,
+                    "httpx": talkative, "httpx2": talkative, "psycopg.pool": talkative,
                 }.items():
                     self.assertEqual(logging.getLevelName(logging.getLogger(name).getEffectiveLevel()), expected, name)
 

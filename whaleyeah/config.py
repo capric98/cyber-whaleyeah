@@ -300,7 +300,7 @@ def set_up_log(level: int, redact: Redactor) -> None:
     handler.setFormatter(_RedactingFormatter(redact))
     # Another handler, set up by a library, would log secrets.
     logging.basicConfig(level=max(level, logging.INFO), handlers=[handler], force=True)
-    for library in ("httpx", "httpx2"):  # They log every request.
+    for library in ("httpx", "httpx2", "psycopg.pool"):  # They log every request.
         logging.getLogger(library).setLevel(max(level, logging.WARNING))
     # The level "notset" would mean that of the libraries.
     logging.getLogger("whaleyeah").setLevel(max(level, logging.DEBUG))
