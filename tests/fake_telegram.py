@@ -66,12 +66,6 @@ def shown(sent: dict[str, Any]) -> str:
             allowed = r'(?:[^<>&]|&\w+;|<a href="[^"]*">[^<>]*</a>|<(b|i|code)>[^<>]*</\1>)*'
             links = re.sub(r'<a href="([^"]*)">([^<>]*)</a>', r"[\2](\1)", text)
             visible = unescape(re.sub(r"</?(?:b|i|code)>", "", links))
-        case "MarkdownV2":
-            allowed = r"(?:[^_*\[\]()~`>#+\-=|{}.!\\]|\\.|[*`]|\[(?:\\.|[^\]\\])*\]\([^)]*\))*"
-            visible = re.sub(r"(\]\([^)]*\))|\\(.)|[*`]", r"\1\2", text)
-        case "Markdown":
-            allowed = r"(?:[^_*`\[]|`[^`]*`)*"
-            visible = text.replace("`", "")
         case None:
             return text
     if not re.fullmatch(allowed, text, re.S):

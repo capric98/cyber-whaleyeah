@@ -62,9 +62,9 @@ Telegram and the existing HTTP helpers continue to use HTTPX 0.28. Gemini is
 pinned to a reviewed release because the plugin reconstructs Interactions API streams.
 `tool.uv.constraint-dependencies` bounds selected transitive dependencies to the
 tested major or pre-1.0 minor series. Compatibility tests cover Gemini tool
-history, OpenAI Chat Completions and Responses, Markdown formatting, Telegram
-webhooks and scheduling, streaming JSON, Motor client initialization, and
-streamed draft rate limits.
+history, OpenAI Chat Completions and Responses, Telegram webhooks and
+scheduling, streaming JSON, Motor client initialization, and streamed draft rate
+limits.
 
 The Gemini and OpenAI-compatible commands require the sender to be an
 administrator of at least one chat in the plugin's `whitelist_chat` list.

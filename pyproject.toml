@@ -14,7 +14,6 @@ dependencies = [
     "openai~=3.71.0",
     "python-telegram-bot~=22.8",
     "six~=1.17.0",
-    "telegramify-markdown~=1.4.2",
     "tornado~=6.6.1",
     "urllib3~=2.8.0",
     "httpx~=0.28.1",
@@ -30,7 +29,6 @@ constraint-dependencies = [
     "annotated-types<0.8",
     "cryptography<50",
     "jiter<0.18",
-    "pyromark<0.11",
     "websockets<17",
 ]
 

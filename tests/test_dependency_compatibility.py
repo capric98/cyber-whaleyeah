@@ -14,8 +14,6 @@ from telegram import Bot
 from telegram.ext import Application
 from telegram.ext._utils.webhookhandler import WebhookAppClass
 from telegram.request import HTTPXRequest
-from telegramify_markdown import markdownify
-from telegramify_markdown.config import get_runtime_config
 from tornado.testing import AsyncHTTPTestCase
 
 from whaleyeah.database import init_database, mob
@@ -23,22 +21,6 @@ from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompa
 
 
 class RuntimeCompatibilityTests(unittest.TestCase):
-    def test_markdown_and_global_heading_configuration(self):
-        self.assertEqual(markdownify("**hello**"), "*hello*")
-        self.assertIn("print(1)", markdownify("```python\nprint(1)\n```"))
-        self.assertIn("minutes", markdownify("Wait ~5 minutes; price $10.49 (~$11.20)"))
-        config = get_runtime_config()
-        heading = config.markdown_symbol.heading_level_1
-        expandable = config.cite_expandable
-        try:
-            config.markdown_symbol.heading_level_1 = "H1"
-            config.cite_expandable = False
-            self.assertIn("H1", markdownify("# Title"))
-            self.assertIn("quoted", markdownify("> quoted"))
-        finally:
-            config.markdown_symbol.heading_level_1 = heading
-            config.cite_expandable = expandable
-
     def test_streaming_json_preserves_unicode_and_null_values(self):
         documents = [{"text": "你好", "reply_to_message_id": None}, {"id": 42}]
         stream = io.BytesIO(json.dumps({"messages": documents}).encode("utf-8"))
