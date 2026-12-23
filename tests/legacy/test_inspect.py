@@ -29,12 +29,12 @@ class InspectTests(unittest.TestCase):
     def test_shapes_of_the_past(self):
         self.mongodb.insert(*[example["document"] for example in examples()])
         self.assertEqual(self.inspect(), [
-            "MongoDB contains 29 documents:",
-            "Recorded, by chat:", "20 -1001145141919", "1 43", "1 -4242",
-            "Of these, in the configured chats:", "10 to be copied", "5 a command, or without text", "2 forwarded",
+            "MongoDB contains 32 documents:",
+            "Recorded, by chat:", "23 -1001145141919", "1 43", "1 -4242",
+            "Of these, in the configured chats:", "13 to be copied", "5 a command, or without text", "2 forwarded",
             "2 not sent by a person", "1 sent through an inline bot",
-            "Defects that the copy repairs:", "14 contain the message instead of the update", "7 are another version of a message",
-            "4 have a text that was put together wrongly", "3 have a marker before the text",
+            "Defects that the copy repairs:", "15 contain the message instead of the update", "7 are another version of a message",
+            "4 have a text that was put together wrongly", "4 have a marker before the text",
             "Imported by the old script, by exported chat id. A new export replaces them:", "7 1145141919",
             "Of these:", "2 stored more than once", "1 without a text", "1 from before the group became a supergroup",
             "1 other bots have written. An export does not tell that they are bots, so give import-history and verify the options "

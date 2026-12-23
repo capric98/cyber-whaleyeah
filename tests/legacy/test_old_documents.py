@@ -36,17 +36,18 @@ class DocumentTests(unittest.TestCase):
         for example in examples():
             document, expected = example["document"], example["expected"]
             with self.subTest(example["what"], commit=example["commit"]):
+                original = document["json"]
                 version = read(document)
                 if isinstance(expected, str):
                     self.assertIs(version, LeftOut.__members__.get(expected) or Old.IMPORT)
                     continue
-                content = json.loads(document["json"])
+                content = json.loads(original)
                 sent = content.get("message") or content.get("edited_message") or content
                 kind, text, edited = expected
                 self.assertEqual(version, Version(
                     chat_id=GROUP_ID, message_id=document["mid"], sender_id=43, sender_name="李雷 Li",
                     sent_at=version.sent_at, edited_at=version.edited_at, recorded=True, revision=content.get("update_id", 0),
-                    kind=kind, text=text, original=document["json"],
+                    kind=kind, text=text, original=original,
                 ))
                 self.assertEqual(version.sent_at.timestamp(), sent["date"])
                 self.assertEqual(version.edited_at and version.edited_at.timestamp(), edited)

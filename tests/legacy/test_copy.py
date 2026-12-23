@@ -26,7 +26,7 @@ class CopyTests(MoveTestCase):
         self.mongodb.insert(*[example["document"] for example in examples()])
         report = await self.copy()
         self.assertEqual(report, [
-            "MongoDB contains 29 documents:", "5 new", "5 for which this or a better version is stored already",
+            "MongoDB contains 32 documents:", "8 new", "5 for which this or a better version is stored already",
             "7 left out: imported by the old script, a new export replaces them", "5 left out: that are commands for this bot",
             "2 left out: forwarded", "2 left out: from chats that are not configured",
             "2 left out: sent by a bot, as a channel or as the group itself", "1 left out: sent through an inline bot",
@@ -37,6 +37,9 @@ class CopyTests(MoveTestCase):
             (18, "text", "改过的字", "李雷 Li", True, 1018, 1018),
             (21, "text", "回复", "李雷 Li", True, 1022, 1022),
             (23, "other", "付费图", "李雷 Li", True, 0, 0),
+            (25, "text", "选火锅", "李雷 Li", True, 1026, 1026),
+            (26, "text", "选烤肉", "李雷 Li", True, 1027, 1027),
+            (27, "photo", "选这个", "李雷 Li", True, 0, 0),
         ])
         self.assertNotRegex(self.output.getvalue(), "数据|李雷|改过")
 

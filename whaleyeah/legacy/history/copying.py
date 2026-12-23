@@ -55,6 +55,10 @@ def read_document(document: dict[str, Any], chats: Collection[int], commands: Co
         content = {"update_id": 0, "message": content}
     if content.get("message", {}).get("chat", {}).get("type") == "message":  # Telegram has no such type.
         return Old.IMPORT  # PTB cannot read all of them.
+    # Nothing here needs the message that this one answers. PTB cannot read it if it is a poll from before Bot API 9.6.
+    sent = content.get("message") or content.get("edited_message") or {}
+    for answered in ("reply_to_message", "external_reply"):
+        sent.pop(answered, None)
     update = Update.de_json(content, None)
     message = update.effective_message
     if (document["chat"], document["mid"], document["from"]) != (message.chat_id, message.message_id, message.from_user.id):
