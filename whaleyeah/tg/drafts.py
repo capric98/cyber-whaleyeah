@@ -27,8 +27,8 @@ logger = logging.getLogger(__name__)
 # Each answer leaves at least 2.5 s between any two of its draft and typing calls.
 # All such calls to one chat, from any number of answers, are also kept 0.8 s apart
 # (at most 38 in any 30 s and 7 in any 5 s), and flood control pauses the whole
-# chat. Up to three concurrent answers therefore still update every 2.5 s; more
-# take turns in arrival order.
+# chat. These gaps allow up to three concurrent answers to update every 2.5 s;
+# more, or a final message in between, make them wait for their turn.
 # These limits cover the calls made through this module, i.e. the AI answers;
 # other senders are not counted.
 RICH_DRAFT_INTERVAL = 2.5
@@ -78,7 +78,8 @@ class RichDraftStream:
         self._typing_interval = CHAT_ACTION_INTERVAL if typing_interval is None else typing_interval
 
         # Text generated so far, in chunks: appending stays cheap however long
-        # the answer gets, and the chunks are joined only when a draft is due.
+        # the answer gets, and the chunks are joined only when the background task
+        # looks for a draft to send, not for each of them.
         self._chunks: list[str] = []
         self._version = 0
         self._materialized = (0, "")

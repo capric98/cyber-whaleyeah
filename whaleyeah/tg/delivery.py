@@ -202,12 +202,13 @@ async def retry_on_flood[T](
     """Send a normal message to a chat in its turn, retrying after flood control.
 
     The send waits for the calls queued before it, for any flood pause
-    (including extensions made meanwhile), and for a second after the previous
-    message. Each retry waits at least the time Telegram asked for. The send
-    keeps its turn across up to ``attempts`` flood errors and, if ``send`` fails
-    otherwise, for ``fallback``, so messages stay in order. No attempt starts
-    more than ``max_delay`` after the call; past that, it gives up with
-    ``RetryAfter``.
+    (including extensions made meanwhile), and for the gap after the previous
+    message, which is longer in groups. Each retry waits at least the time
+    Telegram asked for. The send keeps its turn across up to ``attempts`` flood
+    errors and, if ``send`` fails otherwise, for ``fallback``, so messages stay
+    in order. If the chat is unreachable, ``fallback`` could not arrive either
+    and is not tried. No attempt starts more than ``max_delay`` after the call;
+    past that, it gives up with ``RetryAfter``.
     """
     loop = asyncio.get_running_loop()
     queued_at = loop.time()

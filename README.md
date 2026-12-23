@@ -68,9 +68,10 @@ kept and sent with the next update. Drafts work in private chats only; groups
 see the typing action instead. Telegram counts drafts and typing actions
 together, at most 20 calls in 5 seconds and 40 in 30 seconds per chat, so each
 answer also keeps its typing actions 2.5 seconds apart from its drafts, and all
-answers in one chat keep their calls at least 0.8 seconds apart. Up to three
-concurrent answers in a chat still update every 2.5 seconds; more of them take
-turns in arrival order and update less often instead of hitting flood control.
+answers in one chat keep their calls at least 0.8 seconds apart. These gaps
+allow up to three concurrent answers in a chat to update every 2.5 seconds;
+more of them take turns in arrival order and update less often instead of
+hitting flood control.
 Their final replies in one chat are sent in order, at least one second apart,
 or 3.2 seconds in groups, which allow 20 messages a minute. On flood control,
 these answers pause in that chat for the time Telegram asks, and the final
