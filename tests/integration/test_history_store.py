@@ -44,6 +44,7 @@ class SavingTests(DatabaseTestCase):
         original = '{"update_id": 100,  "message": {"text": "看图"}}'  # as it is, with both blanks
         await self.store.save([
             recorded("看图", message_id=7, kind="photo", edited_at=LATER, original=original),
+            recorded("猫", message_id=8, original=original),
             imported("Wi-Fi 断了", message_id=-8),
         ])
         self.assertEqual(
@@ -52,11 +53,12 @@ class SavingTests(DatabaseTestCase):
             [
                 (CHAT, -8, 43, "李雷 (now)", SENT, None, False, 1, "text", "Wi-Fi 断了", "wifi断了"),
                 (CHAT, 7, 43, "李雷", SENT, LATER, True, 100, "photo", "看图", "看图"),
+                (CHAT, 8, 43, "李雷", SENT, None, True, 100, "text", "猫", "猫"),
             ],
         )
         self.assertEqual(
-            self.stored("chat_id, message_id, edited_at, revision, data::text", "message_originals"),
-            [(CHAT, 7, LATER, 100, original)],
+            self.stored("chat_id, message_id, nullif(edited_at, '-infinity'), revision, data::text", "message_originals"),
+            [(CHAT, 7, LATER, 100, original), (CHAT, 8, None, 100, original)],
         )
 
     async def test_order_of_the_versions_does_not_matter(self):
