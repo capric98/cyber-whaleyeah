@@ -16,7 +16,7 @@ Options:
   --no-logs  Return after restart/build without following logs.
   -h, --help Show this help.
 
-Restart and build affect only the bot. MongoDB must already be running and
+Restart and build affect only the bot. PostgreSQL must already be running and
 healthy before build. Backup needs only PostgreSQL, and works while the bot
 runs. Compose needs POSTGRES_PASSWORD in .env for every command; README.md
 shows how to create it. MYUID/MYGID default to the current account's UID/GID;
