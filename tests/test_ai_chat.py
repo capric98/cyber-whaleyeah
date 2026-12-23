@@ -110,6 +110,17 @@ class AnswerTests(ChatTestCase):
         self.assertEqual(self.answers(), ["Hello"] * len(names))
         self.assertNotIn(0, [draft["draft_id"] for draft in self.telegram.sent("sendRichMessageDraft")])
 
+    async def test_other_tasks_run_while_many_pieces_arrive_at_once(self):
+        """For example if a proxy holds them back."""
+        await self.start()
+        for name, service in self.services.items():
+            if service.streams:
+                with self.subTest(name):
+                    async with self.turns_of_another_task() as turns:
+                        service.replies = [Reply(parts=["a"] * 100, pause=turns.note)]
+                        self.assertEqual(await self.ask(f"/{name} hi"), ["a" * 100])
+                    self.assertEqual(len(set(turns.noted)), 100)
+
     async def test_plain_text_replaces_what_telegram_rejects(self):
         await self.start()
         self.telegram.errors |= {

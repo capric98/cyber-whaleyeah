@@ -53,5 +53,8 @@ class Provider(Protocol):
         ...
 
     def generate(self, items: Sequence[Json]) -> AsyncGenerator[TextDelta | TextSnapshot | Answer]:
-        """Continue a conversation. An ``Answer`` comes last. A failure raises an exception, whose text the user gets."""
+        """Continue a conversation. An ``Answer`` comes last. A failure raises an exception, whose text the user gets.
+
+        Yield something for every event of the service, if only an empty text, because other tasks run in between.
+        """
         ...

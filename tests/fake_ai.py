@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 import json
 import re
@@ -231,6 +232,23 @@ def make_services() -> dict[str, Service]:
     }
 
 
+class Turns:
+    """Counts how often another task runs."""
+
+    def __init__(self):
+        self.count = 0
+        self.noted = []
+
+    async def run(self):
+        while True:
+            self.count += 1
+            await asyncio.sleep(0)
+
+    async def note(self):
+        """Note the count. Unlike a real pause, this does not let other tasks run."""
+        self.noted.append(self.count)
+
+
 class AITestCase(BotTestCase):
     """Run the bot with one command for each format."""
 
@@ -266,6 +284,15 @@ class AITestCase(BotTestCase):
         """Let the bot handle a message, and return what the chat gets: texts, and files as (name, content, type)."""
         await self.receive("message", message(text, **fields))
         return self.answers()
+
+    @asynccontextmanager
+    async def turns_of_another_task(self):
+        turns = Turns()
+        task = asyncio.create_task(turns.run())
+        try:
+            yield turns
+        finally:
+            task.cancel()
 
     def expect_error(self, pattern):
         """An [ERROR] in the log fails a test, unless the test expects it."""

@@ -6,6 +6,7 @@ is kept as ``{"text": ..., "files": [...]}`` with the ids of the files, and an a
 format of the provider.
 """
 
+import asyncio
 import itertools
 import logging
 from collections.abc import Awaitable, Callable, Sequence
@@ -169,6 +170,8 @@ class _Chat:
         async def collect() -> Answer:
             async with aclosing(self._provider.generate(items)) as events:
                 async for event in events:
+                    # Many may be there at once, for example if a proxy holds them back. Let other tasks run in between.
+                    await asyncio.sleep(0)
                     match event:
                         case TextDelta(text):
                             # Joining the whole text for each piece would take quadratic time.

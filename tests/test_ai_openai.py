@@ -190,6 +190,20 @@ class AnswerTests(OpenAITestCase):
                 await self.ask(f"/{name} more", reply_to_message=self.delivered[-1])
                 self.assertEqual(service.turns(), [("user", "hi"), ("assistant", "Hello world"), ("user", "more")])
 
+    async def test_other_tasks_run_while_many_thoughts_arrive_at_once(self):
+        await self.start()
+        place = {"item_id": "1", "output_index": 0, "summary_index": 0, "sequence_number": 1}
+        for name, thought in [
+            ("chat", {"choices": [{"index": 0, "delta": {"content": None, "reasoning_content": "hm"}}]}),
+            ("responses", {"type": "response.reasoning_summary_text.delta", "delta": "hm", **place}),
+        ]:
+            with self.subTest(name):
+                service = self.services[name]
+                async with self.turns_of_another_task() as turns:
+                    service.replies = [service.stream([], [thought] * 100, service.events(Reply())[1], pause=turns.note)]
+                    self.assertEqual(await self.ask(f"/{name} hi"), ["Hello world"])
+                self.assertEqual(len(set(turns.noted)), 100)
+
     async def test_blank_space_around_an_answer_is_not_remembered(self):
         await self.start()
         for name, service in self.only_openai().items():

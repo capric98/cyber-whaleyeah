@@ -101,14 +101,13 @@ class _OpenAI(ABC):
 
     @abstractmethod
     def _texts(self, items: list[Json]) -> AsyncGenerator[str | None]:
-        """Yield the pieces of the answer."""
+        """Yield the pieces of the answer, and None for other events, such as thoughts."""
 
     async def generate(self, items: Sequence[Json]) -> AsyncGenerator[TextDelta | Answer]:
         parts = []
         async with aclosing(self._texts(list(items))) as texts:
             async for text in texts:
-                if not text:
-                    continue
+                text = text or ""
                 if not isinstance(text, str):
                     raise TypeError(f"unexpected response content: {type(text).__name__}")
                 parts.append(text)
@@ -165,6 +164,8 @@ class _Responses(_OpenAI):
                         raise RuntimeError(_reason(event))
                     case "response.failed":
                         raise RuntimeError(_reason(event.response.error))
+                    case _:
+                        yield None
         # Imitations may leave out "response.completed", so its absence is no error.
 
 
