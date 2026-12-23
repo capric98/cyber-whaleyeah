@@ -21,7 +21,7 @@ from telegram.error import TelegramError
 from ...config import ChatIds, CommandName, FeatureSettings, Size
 from ...feature import Feature, Services
 from ...tg.commands import Call, Command
-from ...tg.delivery import GIVE_UP_ERRORS
+from ...tg.delivery import GIVE_UP_ERRORS, ReplyUndeliverable
 from ...tg.drafts import RichDraftStream
 from ...tg.media import AttachmentError, File, download, find_file
 from ...tg.rich_text import RICH_MESSAGE_MAX_LENGTH, extract_message_text, reply_rich_message
@@ -183,6 +183,8 @@ class _Chat:
         async with drafts:
             try:
                 answer = await drafts.guard(collect())
+            except ReplyUndeliverable:
+                return None
             except Exception as error:
                 # The error may repeat the prompt, so only the user gets its text.
                 logger.warning(f"/{call.command}: no complete answer because of {type(error).__name__}")

@@ -662,6 +662,7 @@ class DeliveryTests(ChatTestCase):
                     async with asyncio.timeout(5):
                         self.assertEqual(await self.ask(f"/{name} hi", chat=PRIVATE_CHAT), [])
                     self.assertEqual((len(service.requests), service.open_streams), (1, 0))
+                    self.assertNotIn("no complete answer", self.log.getvalue())  # Nobody would get a report.
                     self.expect_error("cannot be delivered")
 
     async def test_block_that_shows_at_the_very_end(self):
