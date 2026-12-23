@@ -24,7 +24,8 @@ class History:
     """Like a Motor collection, needs a running event loop as soon as an operation is called."""
 
     def __init__(self):
-        self.documents = [{"mid": 1}]
+        # Stored by live indexing, which uses the full id of the exported chat.
+        self.documents = [{"mid": 1, "chat": -1001145141919}]
         self.operations = []
         self.error = None
 
@@ -47,6 +48,11 @@ class History:
     def insert_many(self, documents):
         self.documents.extend(documents)
         return self._run("insert_many")
+
+    async def find(self, query, projection):
+        for document in self.documents:
+            if document["chat"] in query["chat"]["$in"]:
+                yield {key: document[key] for key in projection}
 
 
 class RecoverTests(unittest.TestCase):
@@ -108,6 +114,16 @@ class RecoverTests(unittest.TestCase):
         self.assertEqual(self.imported_ids(), [1, 2, 3, 4, 5, 6])
         self.assertEqual(self.history.operations.count("insert_many"), 3)
 
+    def test_messages_already_stored_are_not_added_again(self):
+        # The chat id as stored by an earlier import, and by live indexing in a group and a supergroup.
+        for chat in (1145141919, -1145141919, -1001145141919):
+            with self.subTest(chat=chat):
+                # Another chat may use the same message ids.
+                self.history.documents = [{"mid": 1, "chat": chat}, {"mid": 2, "chat": 42}]
+                logs = self.run_import(message(1, "你好"), message(2, "你好"))
+                self.assertEqual(self.imported_ids(), [1, 2, 2])
+                self.assertIn("1 messages imported; skipped 1 already stored", logs)
+
     def test_dropped_history_gets_its_index_back(self):
         self.run_import(message(2, "你好"), answer="y")
         self.assertEqual(self.history.operations, ["drop", "create_index", "insert_many"])
@@ -129,7 +145,7 @@ class RecoverTests(unittest.TestCase):
             message(7, "你好"),
         )
         self.assertEqual(self.imported_ids(), [1, 7])
-        self.assertIn("1 messages imported, 5 skipped as live indexing would, 0 skipped as unreadable", logs)
+        self.assertIn("1 messages imported; skipped 0 already stored, 5 that live indexing skips, 0 unreadable", logs)
 
     def test_unreadable_message_is_reported_without_stopping_the_import(self):
         broken = message(2, "没有时间")
@@ -137,7 +153,7 @@ class RecoverTests(unittest.TestCase):
         logs = self.run_import(broken, message(3, "你好"))
         self.assertEqual(self.imported_ids(), [1, 3])
         self.assertIn("skipped message 2: KeyError('date_unixtime')", logs)
-        self.assertIn("1 skipped as unreadable", logs)
+        self.assertIn("1 unreadable", logs)
 
     def test_database_error_stops_the_import(self):
         self.history.error = ConnectionError("database is down")

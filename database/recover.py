@@ -74,20 +74,23 @@ def history_document(msg: dict[str, Any], chat_id: int) -> dict[str, Any]:
     }
 
 
-def read_documents(dump: str, chat_id: int, skipped: Counter[str]) -> Iterator[dict[str, Any]]:
+def read_documents(dump: str, chat_id: int, stored: set[int], skipped: Counter[str]) -> Iterator[dict[str, Any]]:
     with open(dump, "rb") as f:
         for msg in ijson.items(f, "messages.item"):
             try:
-                document = history_document(msg, chat_id) if is_indexed(msg) else None
+                if not is_indexed(msg):
+                    skipped["not indexed"] += 1
+                    continue
+                if msg["id"] in stored:
+                    skipped["already stored"] += 1
+                    continue
+                document = history_document(msg, chat_id)
             except Exception as exc:
                 # Report an unreadable message, but do not let it stop the import.
                 logger.warning(f"skipped message {msg.get("id")}: {exc!r}")
                 skipped["unreadable"] += 1
                 continue
-            if document is None:
-                skipped["not indexed"] += 1
-            else:
-                yield document
+            yield document
 
 
 async def import_history(dump: str, chat_id: int, *, drop: bool) -> None:
@@ -96,16 +99,21 @@ async def import_history(dump: str, chat_id: int, *, drop: bool) -> None:
     # Dropping the history also drops its index, which the bot creates only at startup.
     await init_database_indexes()
 
+    # Telegram rejects search results that contain a message twice. Exports omit the
+    # sign and -100 prefix of the chat id that live indexing stores, so check every form.
+    chat_ids = [chat_id, -chat_id, int(f"-100{chat_id}")]
+    stored = {document["mid"] async for document in mob.history.find({"chat": {"$in": chat_ids}}, {"mid": 1})}
+
     imported = 0
     skipped: Counter[str] = Counter()
-    for batch in batched(read_documents(dump, chat_id, skipped), BATCH_SIZE):
+    for batch in batched(read_documents(dump, chat_id, stored, skipped), BATCH_SIZE):
         await mob.history.insert_many(batch)
         imported += len(batch)
         logger.info(f"imported {imported:8d} messages...")
 
     logger.info(
-        f"done: {imported} messages imported, {skipped["not indexed"]} skipped as live indexing would, "
-        f"{skipped["unreadable"]} skipped as unreadable"
+        f"done: {imported} messages imported; skipped {skipped["already stored"]} already stored, "
+        f"{skipped["not indexed"]} that live indexing skips, {skipped["unreadable"]} unreadable"
     )
 
 
