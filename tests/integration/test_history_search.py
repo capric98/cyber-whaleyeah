@@ -202,7 +202,7 @@ class SearchTests(SearchTestCase):
         await self.save({number: "docker" if number <= 1100 else f"hello {number}" for number in range(1, 6501)})
         await self.save({number: "hello" for number in range(1, 6001)}, chat=OTHER_CHAT)
         ids, page = await self.find("docker")  # far behind the newest messages
-        self.assertEqual((ids, page.total), (list(range(1100, 1080, -1)), 1000))
+        self.assertEqual((ids, page.total), (list(range(1100, 1080, -1)), 1001))
         ids, page = await self.find("docker", after=page.next)
         self.assertEqual((ids, page.total), (list(range(1080, 1060, -1)), None))
         ids, page = await self.find("docker", CHAT, OTHER_CHAT)

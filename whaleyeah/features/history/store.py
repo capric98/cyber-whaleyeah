@@ -19,7 +19,7 @@ from whaleyeah.storage.database import Database
 
 PAGE = 20
 NEWEST = 5000  # so many messages are searched without the index
-MOST_COUNTED = 1000
+MOST_COUNTED = 1001  # one more than the number that is shown, to tell "1000" from "more than 1000"
 SEARCH_LIMIT = 5  # seconds, for the first and the second search together
 VACUUM_LIMIT = 3600
 

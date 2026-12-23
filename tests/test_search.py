@@ -123,8 +123,8 @@ class SearchTests(BotTestCase):
         self.assertEqual((len(first), last), (21, []))
 
     async def test_number_of_messages_is_not_counted_beyond_a_thousand(self):
-        await self.save(*[imported(number, "天气") for number in range(1, 1000)])
-        for number, title in [(1000, "找到 999 条消息，"), (1001, "找到超过 1000 条消息，"), (1002, "找到超过 1000 条消息，")]:
+        await self.save(*[imported(number, "天气") for number in range(1, 1001)])
+        for number, title in [(1001, "找到 1000 条消息，"), (1002, "找到超过 1000 条消息，"), (1003, "找到超过 1000 条消息，")]:
             info, *_ = await self.search("天气")
             self.assertEqual(info["title"].partition("用时")[0], title)
             await self.save(imported(number, "天气"))

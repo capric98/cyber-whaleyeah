@@ -91,7 +91,7 @@ def summary(page: Page, milliseconds: float) -> str:
         return "没有完全匹配，以下是最接近的消息"
     if not page.messages:
         return f"没有找到消息，用时 {milliseconds:.0f} 毫秒"
-    number = f"超过 {MOST_COUNTED}" if page.total == MOST_COUNTED else f" {page.total}"
+    number = f"超过 {MOST_COUNTED - 1}" if page.total == MOST_COUNTED else f" {page.total}"
     return f"找到{number} 条消息，用时 {milliseconds:.0f} 毫秒"
 
 
