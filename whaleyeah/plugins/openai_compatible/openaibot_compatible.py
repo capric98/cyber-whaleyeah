@@ -354,8 +354,6 @@ class OpenAICompatibleBot:
         if not api_message:
             return
 
-        logger.debug(api_message)
-
         bot = update.get_bot()
         parts: list[str] = []
 
@@ -423,8 +421,6 @@ class OpenAICompatibleBot:
             error_str = remove_credentials(f"{e}", bot.token.split(":"))
             logger.error(error_str)
             await reply_text_in_turn(reply_target, error_str)
-
-        logger.debug(update)
 
     def get_callback(self) -> CommandHandler:
         return CommandHandler(command=self.command, callback=self.callback)

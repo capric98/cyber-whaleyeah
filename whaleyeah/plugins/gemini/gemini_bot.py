@@ -176,8 +176,6 @@ class GeminiBot:
 
 
             if contents:
-                logger.debug(contents)
-
                 bot = update.get_bot()
 
                 msg = None
@@ -265,9 +263,6 @@ class GeminiBot:
                     logger.error(error_str)
                     await reply_text_in_turn(reply_target, error_str)
 
-
-
-            logger.debug(update)
 
 
         return CommandHandler(

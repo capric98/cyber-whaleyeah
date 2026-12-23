@@ -26,5 +26,3 @@ async def callback_func(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         f"`content` = {msg.text}"
     )
     await chat.send_message("`Hello World!`", parse_mode=ParseMode.MARKDOWN_V2)
-
-    logger.debug(update)

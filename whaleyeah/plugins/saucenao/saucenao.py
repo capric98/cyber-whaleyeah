@@ -89,6 +89,3 @@ async def saucenao_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     except Exception as e:
         logger.warning(e)
         await msg.reply_text(text="服务器返回错误，请稍后再试",)
-
-
-    logger.debug(update)

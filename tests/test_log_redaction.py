@@ -1,4 +1,4 @@
-"""Check that the bot token stays out of the logs."""
+"""Check that the bot token, and what users write, stay out of the logs."""
 
 import asyncio
 import io
@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 from telegram.error import InvalidToken
 
 from fake_ai_plugins import FILE_URL, AIPluginTestCase
+from fake_bot import BotTestCase
 from fake_server import start_server
 from fake_telegram import TOKEN
 
@@ -39,6 +40,22 @@ class PluginLogTests(AIPluginTestCase):
                 for text in [replies[-1], "\n".join(logs.output)]:
                     self.assertIn("no reply", text)
                     self.assertNotIn("fake-secret", text)
+
+
+class ContentLogTests(BotTestCase):
+    async def test_messages_and_queries_are_not_logged_at_any_level(self):
+        await self.start_bot(log_level="debug", plugins={"saucenao": {"api_key": "test"}})
+        await self.send("whales like privacy")
+        await self.send("/saucenao privacy")
+        await self.send("/拍 privacy")
+        await self.search("privacy")
+        self.assertIn("searched the history in", self.log.getvalue())
+        self.assertNotIn("privacy", self.log.getvalue())
+
+    async def test_debug_plugin_does_not_log_messages(self):
+        await self.start_bot(log_level="debug", plugins={"chatterbox": {}})
+        await self.send("whales like privacy")
+        self.assertNotIn("privacy", self.log.getvalue())
 
 
 class ServerLogTests(unittest.TestCase):

@@ -132,9 +132,6 @@ async def _iwaku_history_callback(update: Update, context: ContextTypes.DEFAULT_
     text = "".join(prefix) + text
 
     jmsg = update.to_json()
-    logger.debug(text)
-    # logger.info(sys.getsizeof(jmsg)) ~1KB
-
 
     try:
         mob_doc = {
@@ -215,7 +212,7 @@ async def _iwaku_inline_callback(update: Update, context: ContextTypes.DEFAULT_T
         # count = len(cursor)
 
         query_elapsed = time.time() - query_start_time
-        logger.info(f"query for \"{query}\" in {1000*query_elapsed:.2f} ms")
+        logger.info(f"searched the history in {1000*query_elapsed:.2f} ms")
 
 
         results = [
@@ -234,7 +231,6 @@ async def _iwaku_inline_callback(update: Update, context: ContextTypes.DEFAULT_T
             doc_update = update.de_json(json.loads(doc["json"]), update.get_bot())
             message    = doc_update.effective_message
             eff_text   = message.text if message.text else message.caption
-            # logger.debug(doc_update)
             results.append(
                 InlineQueryResultArticle(
                     id=message['id'],
@@ -263,7 +259,6 @@ async def _iwaku_locate_callback(update: Update, context: ContextTypes.DEFAULT_T
     if not context: pass
 
     commands = msg.text.strip().split(" ")
-    logger.debug(commands)
 
     if commands[0].startswith(__LOCATE_COMMAND__):
         bot = update.get_bot()
