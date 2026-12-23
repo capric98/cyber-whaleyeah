@@ -34,11 +34,14 @@ def main(arguments: Sequence[str] | None = None) -> None:
         "they are emptied first. The old bot may run meanwhile. After an interruption, run the command again.",
     )
     verifying = commands.add_parser(
-        "verify", help="compare the tables with MongoDB and an export",
+        "verify", help="compare the tables with MongoDB and the export",
         description="Work out from MongoDB and the export what the tables have to contain, and compare. Copy and import before. "
         "The old bot may run meanwhile, but not with --final.",
     )
-    verifying.add_argument("--export", metavar="FILE", required=True, help="the export that has been imported")
+    verifying.add_argument(
+        "--export", metavar="FILE", action="append", required=True,
+        help="the export that has been imported; with several chats, repeat this for the export of each one",
+    )
     verifying.add_argument(
         "--final", action="store_true",
         help="the old bot has stopped before the export and the copy: if everything matches, the new bot may start within an hour",

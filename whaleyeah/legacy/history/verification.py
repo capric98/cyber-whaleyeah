@@ -1,7 +1,7 @@
-"""Checks that the tables contain exactly what they should, by MongoDB and an export.
+"""Checks that the tables contain exactly what they should, by MongoDB and the exports.
 
 First it works out from both sources which version of each message has to win. Then it compares this with every row of the
-tables. How the documents and the export are read is in ``evidence``, which version wins in ``expectation``, and the SQL in
+tables. How the documents and the exports are read is in ``evidence``, which version wins in ``expectation``, and the SQL in
 ``tables``. None of them uses the code that has copied and imported, so a mistake there shows as a difference.
 """
 
@@ -41,11 +41,12 @@ COLUMNS = {
 
 
 async def verify(
-    source: OldHistory, database: Database, path: str | PathLike[str], *, chats: Collection[int],
+    source: OldHistory, database: Database, exports: Collection[str | PathLike[str]], *, chats: Collection[int],
     commands: Collection[str | NON_ASCII], bots: Collection[int], final: bool, accepted: int = 0,
 ) -> bool:
-    """Compare the tables with MongoDB and the export. If everything matches and this is final, let the new bot start.
+    """Compare the tables with MongoDB and the exports. If everything matches and this is final, let the new bot start.
 
+    An export contains one chat. Those without one are compared with MongoDB only.
     ``accepted`` is the number of documents and exported messages that cannot be read, if the owner has looked at them.
     """
     async with only_tool(database) as tool:
@@ -53,7 +54,8 @@ async def verify(
             await withdraw_permission(database)
         status, copied_at = await read_status(database)
         sources = _Sources(chats, commands, bots, copied_at)
-        await sources.read_export(path)
+        for path in exports:
+            await sources.read_export(path)
         await sources.read_documents(source)
         failures = sources.failures(accepted, final)
         async with tables_at_one_moment(database) as tables:
@@ -73,7 +75,7 @@ async def verify(
 
 
 class _Sources:
-    """Reads the export and MongoDB, and accounts for every message and document."""
+    """Reads the exports and MongoDB, and accounts for every message and document."""
 
     def __init__(
         self, chats: Collection[int], commands: Collection[str | NON_ASCII], bots: Collection[int], copied_at: datetime | None,
@@ -82,13 +84,13 @@ class _Sources:
         self._copied_at = math.floor(copied_at.timestamp()) if copied_at else math.inf  # The ids of documents have full seconds.
         self.expectation = Expectation()
         self._unreadable = Ids()
-        self._exported_ids: tuple[Seen, Seen] | None = None  # the first and the last message that belong into the history
+        self._exported: dict[int, tuple[Seen, Seen]] = {}  # the first and the last message that belong into the history, by chat
         self._documents = 0
         self._undelivered = 0
         self._recorded: Counter[int] = Counter()  # documents that belong into the history, by chat
         self._recent = 0
-        self._newer_than_the_export = 0
-        self._old_imports = Ids()  # those that the export does not have
+        self._newer_than_the_export: Counter[int] = Counter()  # by chat
+        self._old_imports = Ids()  # those that no export has
         self._early_old_imports = Ids()
         self._senders: Counter[int] = Counter()  # of the exported messages that belong into the history
         self._known_bots: set[int] = set()  # by MongoDB
@@ -102,6 +104,8 @@ class _Sources:
             export = await asyncio.to_thread(Export, file)
             if export.chat not in self._chats:
                 raise Problem(f"This is an export of the chat {export.chat}, which is not configured.")
+            if export.chat in self._exported:
+                raise Problem(f"There are two exports of the chat {export.chat}.")
             batches, counts, progress = batched(export.messages(), BATCH), Counter(), Progress("exported messages")
 
             def read_batch() -> bool:
@@ -113,10 +117,10 @@ class _Sources:
                 progress.at(counts.total())
         finally:
             await asyncio.to_thread(file.close)
-        if self._exported_ids is None:
+        if export.chat not in self._exported:
             raise Problem("The export has no message that belongs into the history.")
-        first, last = self._exported_ids
-        say(f"The export has {counts.total():,} messages. The first one is {_when(first)}, the last one {_when(last)}.")
+        first, last = self._exported[export.chat]
+        say(f"The export of the chat {export.chat} has {counts.total():,} messages. The first one is {_when(first)}, the last one {_when(last)}.")
         _say_counts(counts)
 
     def _add_exported(self, chat: int, message: Any) -> str:
@@ -133,8 +137,8 @@ class _Sources:
         if not isinstance(seen, Seen):
             return seen
         self._senders[seen.sender] += 1
-        first, last = self._exported_ids or (seen, seen)
-        self._exported_ids = (seen if seen.id < first.id else first, seen if seen.id > last.id else last)
+        first, last = self._exported.get(chat, (seen, seen))
+        self._exported[chat] = (seen if seen.id < first.id else first, seen if seen.id > last.id else last)
         return KEPT
 
     async def read_documents(self, source: OldHistory) -> None:
@@ -148,7 +152,7 @@ class _Sources:
         say(f"MongoDB has {counts.total():,} documents:")
         _say_counts(counts)
         if self._old_imports:
-            say(f"{len(self._old_imports):,} documents of old imports have no message in the export, and stay behind: {self._old_imports}")
+            say(f"{len(self._old_imports):,} documents of old imports have no message in an export, and stay behind: {self._old_imports}")
         if self._early_old_imports:
             say(
                 f"{len(self._early_old_imports):,} documents of old imports are from before the group became a supergroup, and stay "
@@ -172,7 +176,8 @@ class _Sources:
             return seen
         self._recorded[seen.chat] += 1
         self._recent += recent
-        self._newer_than_the_export += seen.id > self._exported_ids[1].id
+        if seen.chat in self._exported and seen.id > self._exported[seen.chat][1].id:
+            self._newer_than_the_export[seen.chat] += 1
         return KEPT
 
     def _add_old_import(self, chat: int, message_id: int) -> None:
@@ -190,9 +195,10 @@ class _Sources:
 
     def failures(self, accepted: int, final: bool) -> list[str]:
         """What could make the tables match although something is missing."""
-        failures = [
-            f"MongoDB has no recorded message of the chat {chat}" for chat in self._chats if not self._recorded[chat]
-        ]
+        for lacking, chats in (("There is no export", self._exported), ("MongoDB has no recorded message", self._recorded)):
+            if missing := [str(chat) for chat in self._chats if chat not in chats]:
+                say(f"{lacking} of the chat {", ".join(missing)}.")
+        failures = [] if self._recorded else ["MongoDB has no recorded message of any configured chat"]
         if self._unreadable:
             say(f"Cannot be read: {self._unreadable}")
         if len(self._unreadable) > accepted:
@@ -206,8 +212,9 @@ class _Sources:
             )
         if final and self._recent:
             failures.append(f"{self._recent:,} documents are newer than the beginning of the copy, so the old bot was still running")
-        if final and self._newer_than_the_export > NEWER_THAN_THE_EXPORT:
-            failures.append(f"{self._newer_than_the_export:,} recorded messages are newer than the last exported one, so the export is old")
+        for chat, number in self._newer_than_the_export.items():
+            if final and number > NEWER_THAN_THE_EXPORT:
+                failures.append(f"{number:,} recorded messages are newer than the last one in the export of the chat {chat}, so it is old")
         return failures
 
 
@@ -256,7 +263,7 @@ def _say_expectation(expectation: Expectation) -> None:
             not_exported.add(message_id)
     say(f"So the tables should have {recorded + exported:,} messages: {recorded:,} as recorded, {exported:,} as exported.")
     if not_exported:
-        say(f"{len(not_exported):,} recorded messages are not in the export. They were deleted, or it is not complete: {not_exported}")
+        say(f"{len(not_exported):,} recorded messages are in no export. They were deleted, or it is not complete: {not_exported}")
 
 
 def _is_older(state: State, wanted: State) -> bool:

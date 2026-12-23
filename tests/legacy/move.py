@@ -39,30 +39,31 @@ class MoveTestCase(DatabaseTestCase):
         self.database = await self.enterAsyncContext(Database(self.uri))
         self.query("TRUNCATE messages, message_originals, feature_state")
 
-    async def copy(self):
+    async def copy(self, *, chats=(GROUP_ID, -1002)):
         """Copy the documents, and return the report without its first line."""
         with self.captured_output():
             async with old_history(ADDRESS, "whaleyeah") as source:
                 self.assertIs(True, await copy(
-                    source, self.database, chats=[GROUP_ID, -1002], commands=CommandRule(COMMANDS, None),
+                    source, self.database, chats=chats, commands=CommandRule(COMMANDS, None),
                 ))
         return self.report[1:]
 
     def export(self, *messages, **options):
         write_export(self.path, messages, **options)
 
-    async def import_export(self, *, complete=True, bots=()):
+    async def import_export(self, path=None, *, chats=(GROUP_ID,), complete=True, bots=()):
         with self.captured_output():
             self.assertIs(True, await import_history(
-                self.database, self.path, chats=[GROUP_ID], commands=CommandRule(COMMANDS, None), bots=[BOT_ID, *bots], complete=complete,
+                self.database, path or self.path, chats=chats, commands=CommandRule(COMMANDS, None), bots=[BOT_ID, *bots],
+                complete=complete,
             ))
 
-    async def verify(self, *, final=False, bots=(), accepted=0):
+    async def verify(self, *exports, chats=(GROUP_ID,), final=False, bots=(), accepted=0):
         """Return whether everything matches. The report is in ``self.report``."""
         with self.captured_output():
             async with old_history(ADDRESS, "whaleyeah") as source:
                 return await verify(
-                    source, self.database, self.path, chats=[GROUP_ID], commands=COMMANDS, bots=[BOT_ID, *bots],
+                    source, self.database, exports or [self.path], chats=chats, commands=COMMANDS, bots=[BOT_ID, *bots],
                     final=final, accepted=accepted,
                 )
 

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from psycopg.errors import ReadOnlySqlTransaction
 
-from fake_export import GROUP_ID, exported, service, write_export
+from fake_export import GROUP_ID, edited, exported, service, write_export
 from fake_server import configured
 from fake_telegram import BOT_ID, MEMBER, FakeTelegram, message
 from integration.postgres import make_ready
@@ -55,11 +55,12 @@ class DifferenceTests(VerifyTestCase):
         await self.move()
         self.assertTrue(await self.verify())
         self.assert_reported(
-            "The export has 8 messages. The first one is -3, sent 2020-01-01 00:03 UTC, the last one 6, sent 2020-01-01 00:06 UTC.",
+            f"The export of the chat {GROUP_ID} has 8 messages. The first one is -3, sent 2020-01-01 00:03 UTC, the last one 6, "
+            "sent 2020-01-01 00:06 UTC.",
             "6 belong into the history", "1 no message, or one that Telegram Desktop does not know", "1 a command, or without text",
             "MongoDB has 7 documents:", "6 belong into the history", "1 imported by the old script",
             "So the tables should have 7 messages: 4 as recorded, 3 as exported.",
-            "1 recorded messages are not in the export. They were deleted, or it is not complete: 1",
+            "1 recorded messages are in no export. They were deleted, or it is not complete: 1",
             "The tables have 7 messages. 7 of them are exactly as they should be.",
         )
         self.assertEqual(self.report[-1], "Everything matches. This check was not final, so the new bot does not start yet.")
@@ -160,7 +161,7 @@ class DifferenceTests(VerifyTestCase):
         self.assert_reported(
             "10 belong into the history", "7 imported by the old script", "2 in chats that are not configured",
             "So the tables should have 7 messages: 5 as recorded, 2 as exported.",
-            "4 documents of old imports have no message in the export, and stay behind: 102, 103, 103, 104",
+            "4 documents of old imports have no message in an export, and stay behind: 102, 103, 103, 104",
             "1 documents of old imports are from before the group became a supergroup, and stay behind. "
             "The export may have them with other ids: -999999890",
         )
@@ -243,7 +244,7 @@ class SourceTests(VerifyTestCase):
         await self.copy()
         await self.import_export()
         self.assertTrue(await self.verify())
-        self.assertNotRegex(self.output.getvalue(), "not in the export|no message in the export")
+        self.assertNotRegex(self.output.getvalue(), "in no export|no message in an export")
 
     async def test_accounts_without_a_name(self):
         """PTB gives them None as a name. They must be stored, and the check has to know the names by itself."""
@@ -297,7 +298,7 @@ class SourceTests(VerifyTestCase):
         await self.copy()
         await self.import_export()
         self.assertFalse(await self.verify())
-        self.assert_reported(f"- MongoDB has no recorded message of the chat {GROUP_ID}")
+        self.assert_reported("- MongoDB has no recorded message of any configured chat")
 
     async def test_documents_that_do_not_arrive(self):
         await self.move()
@@ -327,7 +328,87 @@ class SourceTests(VerifyTestCase):
             await self.import_export()
             self.assertTrue(await self.verify())
             self.assertEqual(await self.verify(final=True), matches)
-        self.assert_reported("- 11 recorded messages are newer than the last exported one, so the export is old")
+        self.assert_reported(f"- 11 recorded messages are newer than the last one in the export of the chat {GROUP_ID}, so it is old")
+
+
+class SeveralChatsTests(VerifyTestCase):
+    """The same message ids occur in every chat."""
+
+    OTHER, NEW, RECORDED = CHATS = (-1002, -1003, -1004)  # the new one is not in MongoDB, and one has no export
+
+    async def move(self):
+        def document(text, message_id, chat, **fields):
+            return recorded(text, update_id=message_id, message_id=message_id, chat={"id": chat, "type": "supergroup", "title": "x"}, **fields)
+
+        self.mongodb.insert(
+            document("one", 1, GROUP_ID), document("two", 1, self.OTHER), *[document("many", number, self.OTHER) for number in range(2, 30)],
+            document("four", 1, self.RECORDED), *[document("many", number, self.RECORDED) for number in range(2, 30)],
+            old_import(2, "old", chat_id=-self.OTHER - 10**12),
+        )
+        self.other, self.new = [self.path.with_name(name) for name in ("other.json", "new.json")]
+        self.export(exported(-1, "early one"), exported(1, "one"), exported(2, "missed one"))
+        write_export(self.other, [
+            exported(-1, "early two"), exported(1, "two again", **edited(100)), exported(29, "many"), exported(30, "missed two"),
+        ], chat_id=self.OTHER)
+        write_export(self.new, [exported(-1, "early three"), exported(1, "three")], chat_id=self.NEW)
+        self.chats = [GROUP_ID, *self.CHATS]
+        await self.copy(chats=self.chats)
+        for path in (self.path, self.other, self.new):
+            await self.import_export(path, chats=self.chats)
+
+    async def test_one_export_for_each_chat(self):
+        await self.move()
+        self.assertTrue(await self.verify(self.path, self.other, self.new, chats=self.chats, final=True), self.output.getvalue())
+        self.assertIs(await self.status(), Status.READY)
+        self.assert_reported(
+            f"The export of the chat {self.OTHER} has 4 messages. The first one is -1, sent 2020-01-01 00:01 UTC, the last one 30, "
+            "sent 2020-01-01 00:30 UTC.",
+            f"There is no export of the chat {self.RECORDED}.", f"MongoDB has no recorded message of the chat {self.NEW}.",
+            "1 documents of old imports have no message in an export, and stay behind: 2",
+            "The tables have 65 messages. 65 of them are exactly as they should be.",
+        )
+
+    async def test_differences_in_every_chat_are_noticed(self):
+        await self.move()
+        for chat in self.chats:
+            with self.subTest(chat):
+                self.query("UPDATE messages SET text = text || '!' WHERE chat_id = %s AND message_id = 1", chat)
+                self.assertFalse(await self.verify(self.path, self.other, self.new, chats=self.chats))
+                self.assert_reported("- 1 messages have another text: 1")
+                self.query("UPDATE messages SET text = rtrim(text, '!') WHERE chat_id = %s", chat)
+        self.assertTrue(await self.verify(self.path, self.other, self.new, chats=self.chats))
+
+    async def test_forgotten_export(self):
+        await self.move()
+        self.assertFalse(await self.verify(self.path, self.new, chats=self.chats))
+        self.assert_reported(
+            f"There is no export of the chat {self.OTHER}, {self.RECORDED}.",
+            "- 2 messages should not be there: -1, 30", "- 1 messages have a newer version than they should: 1",
+        )
+
+    async def test_last_import_of_each_chat(self):
+        """Once the new bot has used the tables, a row may come from an import before the last one of the same chat."""
+        await self.move()
+        await make_ready(self.database)
+        await status.check_status(self.database)
+        write_export(self.other, [exported(-1, "early two"), exported(1, "two again", **edited(100)), exported(29, "many")], chat_id=self.OTHER)
+        await self.import_export(self.other, chats=self.chats)
+        self.assertTrue(await self.verify(self.path, self.other, self.new, chats=self.chats), self.report)
+        self.assert_reported("1 messages come from an import before the last one: 30")
+        write_export(self.new, [exported(-1, "early three")], chat_id=self.NEW)  # not what has been imported
+        self.assertFalse(await self.verify(self.path, self.other, self.new, chats=self.chats))
+        self.assert_reported("- 1 messages should not be there: 1")
+
+    async def test_two_exports_of_one_chat(self):
+        await self.move()
+        with self.assertRaisesRegex(Problem, f"There are two exports of the chat {GROUP_ID}"):
+            await self.verify(self.path, self.other, self.path, chats=self.chats)
+
+    async def test_old_export_of_one_chat(self):
+        await self.move()
+        write_export(self.other, [exported(-1, "early two"), exported(1, "two again", **edited(100))], chat_id=self.OTHER)
+        self.assertFalse(await self.verify(self.path, self.other, self.new, chats=self.chats, final=True))
+        self.assert_reported(f"- 28 recorded messages are newer than the last one in the export of the chat {self.OTHER}, so it is old")
 
 
 class OldBotTests(VerifyTestCase):
@@ -699,9 +780,9 @@ class StatusTests(VerifyTestCase):
 
 class CommandTests(VerifyTestCase):
     async def test_command(self):
-        def run(*options):
+        def run(*options, chats=(GROUP_ID,)):
             output, log = io.StringIO(), io.StringIO()
-            with configured(FakeTelegram(), log, database={"uri": ADDRESS}) as config, contextlib.redirect_stdout(output):
+            with configured(FakeTelegram(), log, database={"uri": ADDRESS, "IWAKU_GROUP_ID": chats}) as config, contextlib.redirect_stdout(output):
                 with self.assertRaises(SystemExit) as end:
                     main(["verify", "--to", self.uri, "--export", str(self.path), *options, "-c", str(config)])
             self.assertEqual(log.getvalue(), "")
@@ -718,3 +799,12 @@ class CommandTests(VerifyTestCase):
         self.assertEqual(code, 1)
         self.assertIn("- 1 messages are missing: 2\n", output)
         self.assertIn("but 0 are accepted\n", output)
+
+        other = self.path.with_name("other.json")
+        write_export(other, [exported(1, "other")], chat_id=-1002)
+        await self.import_export(other, chats=[-1002])
+        code, output = await asyncio.to_thread(
+            run, "--export", str(other), "--skip-sender", "99", "--unreadable", "1", "--final", chats=[GROUP_ID, -1002],
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("The export of the chat -1002 has 1 messages.", output)

@@ -47,8 +47,8 @@ class State(NamedTuple):
 
 class Wanted(NamedTuple):
     state: State
-    exported: bool  # the export has a version of this message that belongs into the history
-    left_out: bool  # the export has this message, but what it has does not belong into the history
+    exported: bool  # an export has a version of this message that belongs into the history
+    left_out: bool  # an export has this message, but what it has does not belong into the history
     recent: bool  # recorded since the copy
 
 
@@ -59,7 +59,7 @@ class Expectation:
     """
 
     LAYOUT = struct.Struct("<d?qdq9s16s16sdq16s???")  # The longest kind, animation, has 9 characters.
-    LEFT_OUT = b""  # The export has the message, but it does not belong into the history.
+    LEFT_OUT = b""  # An export has the message, but it does not belong into the history.
 
     def __init__(self) -> None:
         self._chats: defaultdict[int, dict[int, bytes]] = defaultdict(dict)
