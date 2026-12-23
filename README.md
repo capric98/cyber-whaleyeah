@@ -315,15 +315,15 @@ docker compose run --rm --no-deps -v /path/to/result.json:/result.json:ro \
 
 The bot may run meanwhile. After an interruption, run the command again. At the end
 it reports how many messages are new, changed, unchanged or left out, and why, and
-names those that it could not read.
+names those that it could not read, up to 50 of them.
 
 - The export has to be that of one supergroup in `IWAKU_GROUP_ID`. In private chats
   and basic groups Telegram numbers the messages differently for every account, so
   they cannot be matched with what the bot sees.
 - The same is true for messages from before the group became a supergroup. If the
   export covers the whole chat, `--complete` imports them too. They replace all such
-  messages of this group that are stored already, unless some message of the export
-  cannot be read. Apart from these, an import never deletes anything.
+  messages of this group that are stored already, unless the export has none or some
+  message of it cannot be read. Apart from these, an import never deletes anything.
 - If a message is stored already, the later edit wins, and what the bot itself has
   recorded wins over the same version in an export.
 - The import leaves out what the bot does not record either, and messages with rich
