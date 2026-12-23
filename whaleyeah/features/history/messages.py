@@ -15,6 +15,9 @@ from ...tg.commands import CommandRule
 from .store import Kind, Version, clean
 
 
+NO_NAME = "Deleted Account"  # as Telegram Desktop shows it
+
+
 class LeftOut(Enum):
     """Why a message is not kept, in words that follow a number of messages."""
 
@@ -49,7 +52,7 @@ def from_telegram(update: Update, chats: Collection[int], commands: CommandRule,
         return text
     return Version(
         chat_id=message.chat_id, message_id=message.message_id,
-        sender_id=sender.id, sender_name=sender.full_name,
+        sender_id=sender.id, sender_name=sender.full_name or NO_NAME,
         sent_at=message.date, edited_at=message.edit_date,
         recorded=True, revision=update.update_id,
         kind=_kind_from_telegram(message), text=text, original=original,
@@ -92,7 +95,7 @@ def from_export(
         return text
     return Version(
         chat_id=chat_id, message_id=_whole_number(message["id"]),
-        sender_id=int(sender.removeprefix("user")), sender_name=message.get("from") or "Deleted Account",
+        sender_id=int(sender.removeprefix("user")), sender_name=message.get("from") or NO_NAME,
         sent_at=_time(message["date_unixtime"]), edited_at=_time(message["edited_unixtime"]) if edited else None,
         recorded=False, revision=revision,
         kind=kind, text=text,

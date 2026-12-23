@@ -49,6 +49,9 @@ class TelegramTests(unittest.TestCase):
         edit = self.read("hello!", kind="edited_message", edit_date=EDIT)
         self.assertEqual((edit.edited_at, edit.text), (seconds(EDIT), "hello!"))
 
+    def test_account_without_a_name(self):
+        self.assertEqual(self.read("hello", sender={**MEMBER, "first_name": ""}).sender_name, "Deleted Account")
+
     def test_kinds(self):
         for content, kind in [
             (PHOTO, "photo"),
