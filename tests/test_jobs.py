@@ -237,6 +237,14 @@ class PizzaIndexTests(AnnouncementTestCase):
                 self.assertEqual(await self.run_job_at(level), sorted((chat, text) for chat in CHATS))
                 self.assertEqual(await self.run_job_at(level), [])
 
+    async def test_level_is_bold(self):
+        await self.start_job("pizzint", chat_id=GROUP["id"])
+        await self.run_job_at(4)
+        await self.run_job_at(3)
+        [sent] = self.telegram.sent("sendMessage")
+        self.assertIn("<b>DEFCON 3</b>", sent["text"])
+        self.assertEqual(sent["parse_mode"], "HTML")
+
     async def test_descriptions_can_be_replaced(self):
         await self.start_job("pizzint", chat_id=[GROUP["id"]], description=["非常高！", "很高。"])
         await self.run_job_at(3)

@@ -148,8 +148,9 @@ class SauceNaoTests(BotTestCase):
     async def test_command_without_a_picture(self):
         for reply in [{}, {"reply_to_message": message("你好")}]:
             with self.subTest(reply=reply):
-                [answer] = await self.send("/saucenao", **reply)
+                [answer] = await self.send("/saucenao", message_id=8, **reply)
                 self.assertEqual(answer["text"], "没有发现图片文件哦🤨")
+                self.assertEqual(answer["reply_parameters"]["message_id"], 8)
                 self.assertEqual(self.telegram.sent("deleteMessage"), [])
         self.assertEqual(self.requests, [])
 

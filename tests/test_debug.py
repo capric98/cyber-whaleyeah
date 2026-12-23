@@ -43,10 +43,11 @@ class ChatterboxTests(BotTestCase):
 class InlineExampleTests(BotTestCase):
     async def test_query_is_offered_in_three_formats(self):
         await self.start_bot(plugins={"inlineexample": {}})
-        self.assertEqual(
-            {result["title"]: result["input_message_content"]["message_text"] for result in await self.search("a < b")},
-            {"Caps": "A < B", "Bold": "<b>a &lt; b</b>", "Italic": "<i>a &lt; b</i>"},
-        )
+        self.assertEqual({result["title"]: result["input_message_content"] for result in await self.search("a < b")}, {
+            "Caps": {"message_text": "A < B"},
+            "Bold": {"message_text": "<b>a &lt; b</b>", "parse_mode": "HTML"},
+            "Italic": {"message_text": "<i>a &lt; b</i>", "parse_mode": "HTML"},
+        })
         self.assertIsNone(await self.search(""))
 
 
