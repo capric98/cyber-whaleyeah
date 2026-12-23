@@ -137,6 +137,32 @@ class SearchTests(SearchTestCase):
         for query in ("睡觉", "王晓明"):
             self.assertEqual((await self.find(query))[0], [])
 
+    async def test_full_pages_of_another_chat_are_never_shown(self):
+        """Each query of the search has to keep the chats apart, so let the other chat fill a page in each of them."""
+        for name, query, own, others, shown, total in (
+            ("the newest messages", "docker", dict.fromkeys(range(1, 31), "docker"), "docker", range(30, 10, -1), 30),
+            ("the index", "docker", {1: "docker", 2: "docker"}, "docker", [2, 1], 2),
+            ("the index, without a match", "docker", {1: "猫"}, "docker", [], 0),
+            ("the second search", "docker 日志", {1: "docker", 2: "日志", 3: "猫"}, "docker", [2, 1], 2),
+            ("the second search, better match", "docker 日志 备份", {1: "docker", 2: "猫"}, "docker 日志", [1], 1),
+            ("the second search, without a match", "docekr", {1: "猫"}, "docker", [], 0),
+        ):
+            self.query("TRUNCATE messages CASCADE")
+            await self.save(own)
+            # Their messages are more, and newer.
+            await self.save(dict.fromkeys(range(101, 151), others), chat=OTHER_CHAT)
+            await self.save(dict.fromkeys(range(201, 251), others), chat=THIRD_CHAT)
+            with self.subTest(name):
+                _, page = await self.find(query)
+                self.assertEqual(
+                    [(message.chat_id, message.message_id) for message in page.messages], [(CHAT, number) for number in shown],
+                )
+                self.assertEqual(page.total, total)
+                for chats in ([], [-1]):
+                    self.assertEqual(await self.store.search(chats, query), store.Page(messages=[], total=0))
+                page = await self.store.search([THIRD_CHAT, CHAT], query)
+                self.assertNotIn(OTHER_CHAT, {message.chat_id for message in page.messages})
+
     async def test_no_search_shows_another_chat(self):
         everything = {1: "docker 日志", 2: "docker 又挂了", 3: "备份日志"}
         await self.save(everything)
