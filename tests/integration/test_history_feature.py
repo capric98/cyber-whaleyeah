@@ -3,6 +3,7 @@
 import asyncio
 from contextlib import contextmanager, suppress
 import signal
+from unittest.mock import patch
 
 import psycopg
 
@@ -17,14 +18,24 @@ import test_search_scope
 import test_whole_bot
 from whaleyeah.__main__ import main
 from whaleyeah.features.history.store import HistoryStore, Version
-from whaleyeah.storage import status
+from whaleyeah.storage import state, status
 from whaleyeah.storage.database import Database
+from whaleyeah.storage.state import State
 
 
 class PostgresBotTestCase(DatabaseTestCase, BotTestCase):
-    def set_up_history(self):
+    def set_up_database(self):
         self.query("DROP SCHEMA public CASCADE")
         self.query("CREATE SCHEMA public")
+
+    @contextmanager
+    def database_is_away(self):
+        # Only now a short limit: when the database is back, the pool may need some seconds to notice.
+        with self.without_connections(), patch.object(state, "LIMIT", 1):
+            yield
+
+    def state_cannot_be_saved(self):
+        return self.refusing_changes("feature_state")
 
     async def start_bot(self, *, database=None, **settings):
         await super().start_bot(database={"uri": self.uri, **(database or {})}, **settings)
@@ -32,6 +43,10 @@ class PostgresBotTestCase(DatabaseTestCase, BotTestCase):
     async def save(self, *versions):
         async with Database(self.uri) as database:
             await HistoryStore(database).save(versions)
+
+    async def state(self, feature):
+        async with Database(self.uri) as database:
+            return await State(database, feature).load()
 
     def stored(self):
         return [

@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+import re
 import unittest
 
 import httpx
@@ -43,9 +44,23 @@ class ScheduleTests(BotTestCase):
 
 
 class AnnouncementTestCase(BotTestCase):
+    seen_warnings = 0
+
     async def start_job(self, name, **settings):
         await self.start_bot(jobs={name: {"type": "repeating", "interval": 3600, "settings": settings}})
         [self.job] = self.application.job_queue.jobs()
+        self.warnings()  # Those of the start do not matter.
+
+    async def restart_job(self, name, **settings):
+        await self.stop_bot()
+        await self.start_job(name, **settings)
+
+    def warnings(self):
+        """Return the warnings since the last call."""
+        warnings = re.findall(r"\[WARNING\] .* - whaleyeah\.\S+ - (.*)", self.log.getvalue())
+        new = warnings[self.seen_warnings:]
+        self.seen_warnings = len(warnings)
+        return new
 
     async def run_job(self):
         """Let the job do its work now, and return the chat id and the text of every message that it sends."""
@@ -148,10 +163,149 @@ class BilibiliTests(AnnouncementTestCase):
             (0, None, 0),
             (1, "2026-12-23 21:00:00", 1), (1, None, 0), (1, "2026-12-23 21:00:00", 0),
         ]:
-            self.set_room(12345, live_status, "唱歌", live_time)
-            if live_time is None:
-                del self.rooms[12345]["data"]["live_time"]
+            self.set_stream(live_status, live_time)
             self.assertEqual(len(await self.run_job()), announcements)
+
+    def set_stream(self, live_status, live_time):
+        self.set_room(12345, live_status, "唱歌", live_time)
+        if live_time is None:
+            del self.rooms[12345]["data"]["live_time"]
+
+    async def test_time_that_the_website_tells_later_is_remembered(self):
+        await self.start_job("bilivestalker", rooms=[12345], chat_id=GROUP["id"])
+        for is_restarted in [False, True]:
+            for live_status, live_time, announcements in [
+                (1, None, 1), (1, "2026-12-23 20:00:00", 0),
+                (1, "2026-12-23 21:00:00", 1),  # So this is another stream.
+                (1, None, 0), (1, "2026-12-23 21:00:00", 0), (1, None, 0), (1, "2026-12-23 22:00:00", 1),
+                (0, None, 0),
+            ]:
+                with self.subTest(is_restarted=is_restarted, live_time=live_time):
+                    if is_restarted:
+                        await self.restart_job("bilivestalker", rooms=[12345], chat_id=GROUP["id"])
+                    self.set_stream(live_status, live_time)
+                    self.assertEqual(len(await self.run_job()), announcements)
+
+    async def test_zeros_are_not_the_time_of_a_stream(self):
+        await self.start_job("bilivestalker", rooms=[12345], chat_id=GROUP["id"])
+        zeros = "0000-00-00 00:00:00"
+        for live_time, announcements in [
+            (zeros, 1), (zeros, 0), ("2026-12-23 20:00:00", 0), (zeros, 0), ("2026-12-23 20:00:00", 0),
+            ("2026-12-23 21:00:00", 1),
+        ]:
+            self.set_stream(1, live_time)
+            self.assertEqual(len(await self.run_job()), announcements)
+
+    async def test_restart_repeats_no_announcement(self):
+        settings = {"rooms": [12345, 678910], "chat_id": CHATS}
+        await self.start_job("bilivestalker", **settings)
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        self.assertEqual(len(await self.run_job()), 2)
+        await self.restart_job("bilivestalker", **settings)
+        self.assertEqual(await self.run_job(), [])
+
+        # While the bot is away, one stream ends and the next one begins, and another room starts, too.
+        self.set_room(12345, 1, "跳舞", "2026-12-23 21:00:00")
+        self.set_room(678910, 1, "画画", "2026-12-23 21:30:00")
+        await self.restart_job("bilivestalker", **settings)
+        lines = [line for _, line in await self.run_job()]
+        self.assertEqual([sum(title in line for line in lines) for title in ["唱歌", "跳舞", "画画"]], [0, 2, 2])
+        await self.restart_job("bilivestalker", **settings)
+        self.assertEqual(await self.run_job(), [])
+
+        self.set_room(12345, 0)
+        self.set_room(678910, 0)
+        self.assertEqual(await self.run_job(), [])
+        self.assertEqual(await self.state("bilivestalker"), {})
+
+    async def test_unreachable_chat_is_told_after_a_restart(self):
+        await self.start_job("bilivestalker", rooms=[12345], chat_id=CHATS)
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        self.telegram.errors["sendMessage", CHATS[1]] = "Bad Request: chat not found"
+        await self.run_job()
+        self.telegram.errors.clear()
+        await self.restart_job("bilivestalker", rooms=[12345], chat_id=CHATS)
+        self.assertEqual([chat for chat, _ in await self.run_job()], CHATS[1:])
+
+    async def test_nothing_is_announced_while_the_database_is_away(self):
+        await self.start_job("bilivestalker", rooms=[12345, 678910], chat_id=CHATS)
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        self.assertEqual(len(await self.run_job()), 2)
+        self.set_room(678910, 1, "画画", "2026-12-23 20:30:00")
+        with self.database_is_away():
+            self.assertEqual(await self.run_job(), [])
+        [warning] = self.warnings()
+        self.assertRegex(warning, "could not check the rooms without the database: .*no connection")
+        self.assertEqual([chat for chat, line in await self.run_job() if "画画" in line], sorted(CHATS))
+        self.assertEqual(await self.run_job(), [])
+        self.assertEqual(self.warnings(), [])
+
+    async def test_announcement_that_cannot_be_saved_is_not_repeated(self):
+        settings = {"rooms": [12345], "chat_id": CHATS}
+        await self.start_job("bilivestalker", **settings)
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        with self.state_cannot_be_saved():
+            self.assertEqual(len(await self.run_job()), 2)
+            self.assertEqual(await self.run_job(), [])
+            self.assertEqual(await self.run_job(), [])
+        self.assertRegex(self.warnings()[0], "bilivestalker: could not save 12345/")
+        self.assertEqual(await self.state("bilivestalker"), {})
+        self.assertEqual(await self.run_job(), [])  # This saves it.
+        await self.restart_job("bilivestalker", **settings)
+        self.assertEqual(await self.run_job(), [])
+
+    async def test_announcement_that_could_not_be_saved_is_saved_when_the_bot_stops(self):
+        settings = {"rooms": [12345], "chat_id": CHATS}
+        await self.start_job("bilivestalker", **settings)
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        with self.state_cannot_be_saved():
+            self.assertEqual(len(await self.run_job()), 2)
+        await self.restart_job("bilivestalker", **settings)
+        self.assertEqual(await self.run_job(), [])
+
+    async def test_announcement_is_saved_only_when_it_is_sent(self):
+        """Otherwise a crash would lose it. A chat that has got it does not wait for the others."""
+        await self.start_job("bilivestalker", rooms=[12345], chat_id=CHATS)
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        sent = self.telegram.delays["sendMessage", CHATS[0]] = asyncio.Event()
+        running = asyncio.create_task(self.run_job())
+        async with asyncio.timeout(5):
+            while not (saved := await self.state("bilivestalker")):
+                await asyncio.sleep(0.01)
+            self.assertEqual(saved, {f"12345/{CHATS[1]}": "2026-12-23 20:00:00"})
+            self.assertEqual(len(self.telegram.sent("sendMessage")), 2)
+            sent.set()
+            await running
+        self.assertEqual(await self.state("bilivestalker"), {f"12345/{chat}": "2026-12-23 20:00:00" for chat in CHATS})
+
+    async def test_bot_that_stops_during_an_announcement_repeats_nothing(self):
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        sent = self.telegram.delays["sendMessage", CHATS[0]] = asyncio.Event()
+        settings = {"rooms": [12345], "chat_id": CHATS}
+        await self.start_bot(jobs={"bilivestalker": {"type": "repeating", "interval": 0.2, "settings": settings}})
+        async with asyncio.timeout(5):
+            while len(self.telegram.sent("sendMessage")) < 2:
+                await asyncio.sleep(0.01)
+
+        def finish():
+            self.assertFalse(self.running.done())
+            sent.set()
+
+        asyncio.get_running_loop().call_later(0.3, finish)
+        await self.stop_bot()
+        await self.start_job("bilivestalker", **settings)
+        self.assertEqual(await self.run_job(), [])
+
+    async def test_one_query_reads_everything(self):
+        await self.start_job("bilivestalker", rooms=[12345, 678910], chat_id=CHATS)
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        for expected in [["read", "write", "write"], ["read"]]:
+            self.states.used.clear()
+            await self.run_job()
+            self.assertEqual(self.states.used, expected)
+        self.states.used.clear()
+        await self.stop_bot()
+        self.assertEqual(self.states.used, [])
 
     async def test_failing_room_does_not_stop_the_others(self):
         def refuse(request):

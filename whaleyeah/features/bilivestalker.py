@@ -8,6 +8,8 @@ import httpx
 
 from ..config import ChatId, ChatIds, FeatureSettings
 from ..feature import Feature, Services
+from ..storage.database import describe
+from ..storage.state import State
 
 
 logger = logging.getLogger(__name__)
@@ -26,6 +28,7 @@ _HEADERS = {  # those of a browser on the website
     ),
 }
 _STREAMING = 1  # 0 means offline, and 2 that the room repeats recordings.
+_NO_TIME = "0000-00-00 00:00:00"  # The website may also leave the time out.
 
 
 class Settings(FeatureSettings):
@@ -34,35 +37,53 @@ class Settings(FeatureSettings):
 
 
 async def create(settings: Settings, services: Services) -> Feature:
-    # When the stream began that was announced last for a room in a chat, until the room is seen offline.
-    announced: dict[tuple[int, ChatId], str] = {}
+    # When the stream began that was announced last for a room in a chat, until the room is seen offline. Empty if the
+    # website did not tell.
+    state = State(services.database, "bilivestalker")
 
     async def check_rooms() -> None:
+        try:
+            announced = await state.load()
+        except Exception as error:
+            # Nobody knows what is announced already, so wait for the next check.
+            logger.warning(f"could not check the rooms without the database: {describe(error)}")
+            return
         async with asyncio.TaskGroup() as tasks:
             for room in dict.fromkeys(settings.rooms):
-                tasks.create_task(check(room))
+                tasks.create_task(check(room, announced))
 
-    async def check(room: int) -> None:
+    async def check(room: int, announced: dict[str, str]) -> None:
         try:
             info = await _ask_about(room, services.http)
             if info["live_status"] == _STREAMING:
-                await announce(room, info["title"], info.get("live_time") or "")
+                began_at = info.get("live_time") or ""
+                if began_at == _NO_TIME:
+                    began_at = ""
+                async with asyncio.TaskGroup() as tasks:
+                    for chat_id in settings.chat_id:
+                        known = announced.get(_key(room, chat_id))
+                        tasks.create_task(tell(chat_id, room, info["title"], began_at, known))
             else:
-                for chat_id in settings.chat_id:
-                    announced.pop((room, chat_id), None)
+                keys = [_key(room, chat_id) for chat_id in settings.chat_id]
+                await state.save({key: None for key in keys if key in announced})
         except Exception as error:
             logger.warning(f"could not check room {room}: {type(error).__name__}: {error}")
 
-    async def announce(room: int, title: str, began_at: str) -> None:
-        """Tell the chats that do not know yet. Those that cannot be reached now are tried again at the next check."""
-        uninformed = [
-            chat_id for chat_id in settings.chat_id if not _is_same_stream(announced.get((room, chat_id)), began_at)
-        ]
-        text = f"有人开始直播啦！\n{title}：https://live.bilibili.com/{room}"
-        for chat_id in await services.delivery.notify(uninformed, text):
-            announced[room, chat_id] = began_at
+    async def tell(chat_id: ChatId, room: int, title: str, began_at: str, known: str | None) -> None:
+        """Announce a stream in a chat that does not know it. If it cannot be reached, the next check tries again."""
+        if _is_same_stream(known, began_at):
+            if known or not began_at:
+                return
+            # Only now the website tells the time. Remember it, because it tells the next stream apart from this one.
+        elif not await services.delivery.notify([chat_id], f"有人开始直播啦！\n{title}：https://live.bilibili.com/{room}"):
+            return
+        await state.save({_key(room, chat_id): began_at})  # not before the message is sent, see State
 
-    return Feature(job=check_rooms)
+    return Feature(job=check_rooms, close=state.close)
+
+
+def _key(room: int, chat_id: ChatId) -> str:
+    return f"{room}/{chat_id}"
 
 
 async def _ask_about(room: int, http: httpx.AsyncClient) -> dict[str, Any]:

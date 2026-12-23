@@ -351,9 +351,9 @@ keys next to it are the arguments of that method. `settings` belongs to the job.
 }
 ```
 
-`chat_id` is one chat or a list. Each stream is announced once in every chat. A
-chat that cannot be reached is tried again at the next check, as long as the
-stream runs. After a restart, the bot announces running streams again.
+`chat_id` is one chat or a list. Each stream is announced once in every chat, and
+also if it began while the bot was away. A chat that cannot be reached is tried
+again at the next check, as long as the stream runs. A restart repeats nothing.
 
 `pizzint` announces when the Pentagon pizza index of www.pizzint.watch changes:
 

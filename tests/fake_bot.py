@@ -13,10 +13,11 @@ import httpx2
 
 from fake_history import FakeStore
 from fake_server import built_applications, configured, without_postgres
+from fake_state import FakeState, FakeTable
 from fake_telegram import ADMIN, FakeTelegram, message
 from whaleyeah import app
 from whaleyeah.__main__ import prepare
-from whaleyeah.features import history
+from whaleyeah.features import bilivestalker, history
 from whaleyeah.tg import delivery
 
 
@@ -34,7 +35,7 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(lambda: self.assertNotRegex(self.log.getvalue(), r"\[(ERROR|CRITICAL)\]"))
         self.addCleanup(lambda: self.assertEqual(self.errors, []))  # also those after the last update
 
-        self.set_up_history()
+        self.set_up_database()
         for patcher in [
             patch.object(delivery, "_CHAT_MESSAGE_GAP", 0.0),
             patch.object(delivery, "_GROUP_MESSAGE_GAP", 0.0),
@@ -51,12 +52,20 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
                 patch.object(library.AsyncHTTPTransport, "handle_async_request", transport.handle_async_request),
             )
 
-    # The tests in integration/ replace these three methods.
+    # The tests in integration/ replace the methods from here to state().
 
-    def set_up_history(self):
+    def set_up_database(self):
         self.history = FakeStore()
+        self.states = FakeTable()
         self.enterContext(without_postgres())
         self.enterContext(patch.object(history, "HistoryStore", lambda database: self.history))
+        self.enterContext(patch.object(bilivestalker, "State", lambda database, feature: FakeState(self.states, feature)))
+
+    def database_is_away(self):
+        return self.states.refusing("read", "write")
+
+    def state_cannot_be_saved(self):
+        return self.states.refusing("write")
 
     async def save(self, *versions):
         """Add messages to the history without the bot."""
@@ -65,6 +74,10 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
     def stored(self):
         """Return the versions of messages in the history by chat and message id."""
         return [version for _, version in sorted(self.history.versions.items())]
+
+    async def state(self, feature):
+        """Return what a feature would find after a restart."""
+        return await FakeState(self.states, feature).load()
 
     async def start_bot(self, **settings):
         """Start the bot, and wait until it asks Telegram for updates. It stops after the test."""
