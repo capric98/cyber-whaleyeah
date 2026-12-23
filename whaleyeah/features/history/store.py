@@ -35,7 +35,7 @@ class Version:
     revision: int  # update id of a recorded version, number of the import of an imported one
     kind: Kind
     text: str  # empty if an edit left nothing to search
-    original: str | None = None  # the JSON that Telegram sent
+    original: str | None = None  # the JSON that Telegram sent; saved only for a recorded version
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -90,7 +90,7 @@ class HistoryStore:
             ])
             await cursor.executemany(SAVE_ORIGINAL, [
                 (version.chat_id, version.message_id, version.edited_at, version.revision, version.original)
-                for version in versions if version.original is not None
+                for version in versions if version.recorded and version.original is not None
             ])
 
     async def next_import(self) -> int:

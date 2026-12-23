@@ -107,6 +107,12 @@ class SavingTests(DatabaseTestCase):
         await self.store.save([recorded("last", sender_name="李雷雷", edited_at=LATER, revision=101, kind="photo")])
         self.assertEqual(self.stored("sender_name, recorded, kind, text"), [("李雷雷", True, "photo", "last")])
 
+    async def test_import_with_an_original_does_not_save_it(self):
+        await self.store.save([recorded("before"), imported("other", message_id=2, original='{"text": "other"}')])
+        await self.store.save([imported("after", edited_at=LATER, original='{"text": "after"}')])
+        self.assertEqual(self.stored("text"), [("after",), ("other",)])
+        self.assertEqual(self.stored("message_id, data->>'text'", "message_originals"), [(1, "before")])
+
     async def test_original_is_kept_even_if_an_import_has_a_later_text(self):
         await self.store.save([imported("after", edited_at=LATER)])
         await self.store.save([recorded("before")])
