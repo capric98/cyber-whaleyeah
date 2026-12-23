@@ -29,6 +29,7 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         self.websites = {}  # by host name, functions that answer a request
         self.log = io.StringIO()
         self.errors = []
+        self.running = None  # the task of the bot
         self.update_ids = itertools.count(1)
         self.addCleanup(lambda: self.assertNotRegex(self.log.getvalue(), r"\[(ERROR|CRITICAL)\]"))
         self.addCleanup(lambda: self.assertEqual(self.errors, []))  # also those after the last update
@@ -53,6 +54,8 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         async def remember_error(update, context):
             self.errors.append(context.error)
 
+        if self.running and not self.running.done():
+            await self.stop_bot()  # A subtest has failed. Its bot would outlive the patches, and ask the real Telegram.
         path = self.enterContext(configured(self.telegram, self.log, **settings))
         polled = asyncio.Event()
         self.telegram.on_poll = polled.set
