@@ -2,7 +2,7 @@
 name = "cyber-whaleyeah"
 version = "0.1.0"
 description = "Yet another Telegram bot"
-requires-python = ">=3.14,<3.15"
+requires-python = ">=3.15,<3.16"
 dependencies = [
     "APScheduler~=3.11.3",
     "google-genai==3.11.0",
@@ -29,7 +29,7 @@ prerelease = "disallow"
 constraint-dependencies = [
     "annotated-types<0.8",
     "cryptography<50",
-    "jiter<0.17",
+    "jiter<0.18",
     "pyromark<0.11",
     "websockets<17",
 ]
