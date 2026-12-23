@@ -216,9 +216,10 @@ class Redactor:
     """Replaces secrets with stars. Every error text that goes to a chat has to pass through it; the log does so itself."""
 
     def __init__(self, settings: Settings, features: Iterable[SettingsModel] = ()) -> None:
+        token = settings.token.get_secret_value()
         secrets = [
-            # The number of the bot before the colon is public. Without a colon, take the whole text as secret.
-            settings.token.get_secret_value().rpartition(":")[2],
+            # The number of the bot before the colon is public. If nothing follows a colon, the whole text is secret.
+            token.partition(":")[2] or token,
             *_passwords(settings.database.uri.get_secret_value()),
             *_secrets(list(features)),
         ]

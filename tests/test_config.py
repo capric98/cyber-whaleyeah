@@ -245,7 +245,13 @@ class SecretSettings(FeatureSettings):
 class RedactorTests(ConfigTestCase):
     def test_token_behind_the_colon(self):
         self.assertEqual(Redactor(self.load()[0])("bot123456:fake-secret/x"), "bot123456:***********/x")
-        self.assertEqual(Redactor(self.load(token="fake-secret")[0])("botfake-secret/x"), "bot***********/x")
+        for token, redacted in [  # not copied well
+            ("fake-secret", "bot***********/x"),
+            ("fake-secret:", "bot************/x"),
+            ("123456:fake-secret:", "bot123456:************/x"),
+        ]:
+            with self.subTest(token=token):
+                self.assertEqual(Redactor(self.load(token=token)[0])(f"bot{token}/x"), redacted)
 
     def test_secret_of_a_webhook_only(self):
         self.assertEqual(Redactor(self.load(**WEBHOOK)[0])("webhook-password"), "*" * 16)
