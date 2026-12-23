@@ -129,6 +129,17 @@ class ToolTests(StatusTestCase):
                 await status.permit_start(self.database, tool)
         self.assertIs(await self.status(), Status.UNVERIFIED)
 
+    async def test_lock_of_the_tool_is_lost_while_the_permission_waits(self):
+        other = await self.enterAsyncContext(Database(self.uri))
+        with self.assertRaises(OperationalError):
+            async with status.only_tool(self.database) as tool:
+                async with other.lock():  # as another copy holds it
+                    permission = asyncio.create_task(status.permit_start(self.database, tool))
+                    await asyncio.sleep(0.2)
+                    self.query("SELECT pg_terminate_backend(%s)", tool.info.backend_pid)
+                await permission
+        self.assertIs(await self.status(), Status.NONE)
+
     async def test_start_of_the_last_copy(self):
         self.assertEqual(await status.read_status(self.database), (Status.NONE, None))
         for _ in range(2):

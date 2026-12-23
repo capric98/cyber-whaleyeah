@@ -183,9 +183,12 @@ class SavingTests(DatabaseTestCase):
             self.query("SELECT relname, reltuples FROM pg_class WHERE relname IN ('messages', 'message_originals') ORDER BY 1"),
             [("message_originals", 50), ("messages", 50)],
         )
-        with self.assertRaises(psycopg.errors.InvalidTextRepresentation):  # the connection still makes transactions
-            await self.store.save([recorded("bad", message_id=50, original="{")])
-        self.assertEqual(len(self.stored("text")), 50)
+        # The connection still makes transactions, or this would delete the message at once.
+        await self.store.save([recorded("early", message_id=-1)])
+        with self.assertRaises(ZeroDivisionError):
+            async with self.store.replacing_early_messages(CHAT):
+                raise ZeroDivisionError
+        self.assertEqual(len(self.stored("text")), 51)
 
     async def test_imports_are_numbered(self):
         self.assertEqual([await self.store.next_import() for _ in range(3)], [1, 2, 3])
