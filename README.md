@@ -404,7 +404,7 @@ All of them have these options:
 | --- | --- | --- |
 | `api_key` | required | any word will do for a service without keys |
 | `model` | required, but `gemini-3.5-flash-lite` for Gemini | |
-| `command` | the name of the entry | the command, or a list of commands |
+| `command` | the name of the entry, but `openai` for `openai_compatible` | the command, or a list of commands |
 | `whitelist_chat` | nobody | a chat or a list of chats, whose administrators may use the command |
 | `memory_size` | `10` | how many answers can be continued; `0` disables the memory |
 | `max_attachment_size` | `10MiB` | the limit for each file |
@@ -425,13 +425,13 @@ and downloads them again whenever the conversation goes on. The memory is in the
 bot process, so restarting the bot clears it. The oldest answers are forgotten
 first. Failed and empty answers are reported, but not remembered.
 
-An answer of more than 32768 characters goes to [shz.al](https://shz.al/), and
-the bot sends the link, with which everybody can read it for three days. For
-another service of the same kind, set `paste_url` at the top level of the
-configuration to its address. If `paste_url` is empty, or if the service fails,
-the bot sends the answer as a file, `answer.md`. If Telegram refuses a shorter
-answer, the bot sends it without formatting, or as such a file if it has more than
-4096 characters.
+An answer of more than 32768 characters goes to [shz.al](https://shz.al/), with the
+beginning of the question as its title. The bot sends the link, with which everybody
+can read both for three days. For another service of the same kind, set `paste_url`
+at the top level of the configuration to its address. If `paste_url` is empty, or if
+the service fails, the bot sends the answer as a file, `answer.md`. If Telegram
+refuses a shorter answer, the bot sends it without formatting, or as such a file if
+it has more than 4096 characters.
 
 ### OpenAI and compatible services
 
