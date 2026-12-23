@@ -247,11 +247,13 @@ numeric id such as `-1001145141919`, or several groups:
 "IWAKU_GROUP_ID": [-1001145141919, -1009810114514]
 ```
 
-The bot does not start with anything else, such as an @username. It records new
-and edited texts and captions that people write in these groups. It leaves out
-forwards, messages sent through inline bots or as a channel or the group itself,
-and commands that it answers. Commands for other bots are recorded. If an edit
-removes the text, the message is no longer found.
+Telegram Desktop shows the id of a supergroup without the `-100` in front. The bot
+does not start with a positive number or an @username.
+
+The bot records new and edited texts and captions that people write in these groups.
+It leaves out forwards, messages sent through inline bots or as a channel or the
+group itself, and commands that it answers. Commands for other bots are recorded. If
+an edit removes the text, the message is no longer found.
 
 To search, type `@name_of_the_bot` and some words in any chat. Only
 administrators get an answer, and only with messages of the groups that they

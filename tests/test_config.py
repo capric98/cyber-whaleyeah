@@ -161,6 +161,10 @@ class RefusedTests(ConfigTestCase):
                 with self.subTest(group_id=group_id):
                     [mistake] = self.mistakes(database=DATABASE | {"IWAKU_GROUP_ID": group_id})
                     self.assertEqual(mistake, "database.IWAKU_GROUP_ID: must be a numeric chat id such as -1001145141919")
+        for private_chat in [1145141810, "1145141810", 0, [-1001, 1145141810]]:
+            with self.subTest(private_chat):
+                [mistake] = self.mistakes(database=DATABASE | {"IWAKU_GROUP_ID": private_chat})
+                self.assertIn("database.IWAKU_GROUP_ID: must be negative, because a group has an id such as -100", mistake)
         [mistake] = self.mistakes(database=DATABASE | {"IWAKU_GROUP_ID": []})
         self.assertEqual(mistake, "database.IWAKU_GROUP_ID: must name at least one chat, such as -1001145141919")
 

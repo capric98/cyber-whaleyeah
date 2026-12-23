@@ -38,11 +38,20 @@ def numeric_chat_id(value: object) -> int:
     return value
 
 
+def _group_id(value: object) -> int:
+    number = numeric_chat_id(value)
+    if number >= 0:  # This would be a private chat, whose messages the bot must not keep.
+        raise ValueError(
+            "must be negative, because a group has an id such as -1001145141919. Telegram Desktop shows this one as 1145141919"
+        )
+    return number
+
+
 def _history_chats(value: object) -> tuple[int, ...]:
-    """One chat or a list of chats, each of them once."""
+    """One group or a list of groups, each of them once."""
     if value == []:
         raise ValueError("must name at least one chat, such as -1001145141919")
-    return tuple(dict.fromkeys(map(numeric_chat_id, value if isinstance(value, list) else [value])))
+    return tuple(dict.fromkeys(map(_group_id, value if isinstance(value, list) else [value])))
 
 
 def _chat_id(value: object) -> int | str:
