@@ -203,8 +203,8 @@ async def _iwaku_inline_callback(update: Update, context: ContextTypes.DEFAULT_T
                 {"chat": mob.GROUP_ID},
                 {"chat": _exported_group_id(mob.GROUP_ID), "json": {"$regex": '"type": "message"'}},
             ],
+            "tokens": {"$all": query_tokens},
         }
-        filter |= {"$text": {"$search": " ".join(query_tokens)}} if mob.use_text_search else {"tokens": {"$all": query_tokens}}
 
         cursor = mob.history.find(filter)
         cursor = cursor.sort("date", -1)

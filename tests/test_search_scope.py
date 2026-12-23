@@ -29,8 +29,6 @@ def matches(document, query):
         match field, condition:
             case "$or", [*alternatives]:
                 matched = any(matches(document, alternative) for alternative in alternatives)
-            case "$text", {"$search": words, **rest} if not rest:
-                matched = any(word in document["tokens"] for word in words.split())
             case _, {"$all": values, **rest} if not rest:
                 matched = all(value in document[field] for value in values)
             case _, {"$regex": pattern, **rest} if not rest:
@@ -121,21 +119,17 @@ class SearchScopeTests(unittest.IsolatedAsyncioTestCase):
             await self.record(8, -1009999999999, 42, "今天天气很好 in another group")
             self.assertEqual(len(self.history.documents), 8)
 
-            for use_text_search in [False, True]:
-                with (
-                    self.subTest(group_id=group_id, use_text_search=use_text_search),
-                    patch.dict(mob.__dict__, {"_GROUP_ID": group_id, "_use_text_search": use_text_search}),
-                ):
-                    info, found = await self.search("天气")
-                    self.assertEqual(found, {
-                        "今天天气很好 in the group", "今天天气很好 imported",
-                        "今天天气很好 by that member", "今天天气很好 by that member, imported",
-                    })
-                    self.assertIn("Find 4 records", info)
+            with self.subTest(group_id=group_id), patch.dict(mob.__dict__, {"_GROUP_ID": group_id}):
+                info, found = await self.search("天气")
+                self.assertEqual(found, {
+                    "今天天气很好 in the group", "今天天气很好 imported",
+                    "今天天气很好 by that member", "今天天气很好 by that member, imported",
+                })
+                self.assertIn("Find 4 records", info)
 
-                    info, found = await self.search("private")
-                    self.assertEqual(found, set())
-                    self.assertIn("Find 0 records", info)
+                info, found = await self.search("private")
+                self.assertEqual(found, set())
+                self.assertIn("Find 0 records", info)
 
 
 class GroupIdTests(unittest.TestCase):

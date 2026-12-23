@@ -10,7 +10,6 @@ class MobClass:
         self.history = None
         self.tokens = None
         self.GROUP_ID = -1
-        self.use_text_search = False
 
     def __setattr__(self, name, value):
         self.__dict__[f"_{name}"] = value
@@ -30,10 +29,6 @@ class MobClass:
     @property
     def GROUP_ID(self) -> int:
         return self._GROUP_ID
-
-    @property
-    def use_text_search(self) -> bool:
-        return self._use_text_search
 
 
 mob = MobClass()
@@ -58,7 +53,6 @@ def init_database(db_config: dict) -> None:
     # These values are configuration, so initialize them independently from
     # network/client setup. A database error must not reset authorization state.
     mob.GROUP_ID = _parse_group_id(db_config["IWAKU_GROUP_ID"])
-    mob.use_text_search = db_config.get("use_text_search", False)
 
     try:
         logging.getLogger("pymongo").setLevel(logging.WARNING)
@@ -74,13 +68,6 @@ def init_database(db_config: dict) -> None:
 
 async def init_database_indexes(_application=None) -> None:
     try:
-        if mob.use_text_search:
-            await mob.history.create_index(
-                [("tokens", "text")],
-                default_language="none",
-                background=True,
-            )
-        else:
-            await mob.history.create_index("tokens", background=True)
+        await mob.history.create_index("tokens", background=True)
     except Exception as exc:
         logger.exception("Failed to initialize database indexes: %s", exc)

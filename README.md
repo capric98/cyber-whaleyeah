@@ -103,6 +103,10 @@ imported history. `IWAKU_GROUP_ID` must be the numeric chat id, such as
 `-1001145141919`. The bot refuses to start with anything else, such as an
 @username.
 
+A message is found if it contains all words of the query. The former option
+`use_text_search`, with which one word was enough, no longer has any effect and
+can be removed from the configuration.
+
 Picking a result makes the bot quote the message in the current chat. Only
 administrators of the group can do this; a change of its administrators takes
 effect within five minutes.
