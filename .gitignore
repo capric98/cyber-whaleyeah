@@ -129,8 +129,8 @@ env.bak/
 venv.bak/
 config.json
 
-database**
-!database/*.py
+/database/*
+!/database/*.py
 *.db
 *.sqlite
 *.sqlite3
