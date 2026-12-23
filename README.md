@@ -244,7 +244,9 @@ An answer of more than 32768 characters goes to [shz.al](https://shz.al/), and
 the bot sends the link, with which everybody can read it for three days. For
 another service of the same kind, set `paste_url` at the top level of the
 configuration to its address. If `paste_url` is empty, or if the service fails,
-the bot sends the answer as a file, `answer.md`.
+the bot sends the answer as a file, `answer.md`. If Telegram refuses a shorter
+answer, the bot sends it without formatting, or as such a file if it has more than
+4096 characters.
 
 ### OpenAI and compatible services
 

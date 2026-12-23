@@ -16,7 +16,6 @@ from typing import Annotated
 from pydantic import BeforeValidator, Field, SecretStr
 from telegram import Message
 from telegram.constants import MessageLimit
-from telegram.error import TelegramError
 
 from ...config import ChatIds, CommandName, FeatureSettings, Size
 from ...feature import Feature, Services
@@ -214,20 +213,17 @@ class _Chat:
 
     async def _send_text(self, target: Message, title: str, text: str) -> Message:
         """Send a formatted text, or what replaces it if Telegram rejects it or if it is too long."""
-        if len(text) <= MessageLimit.MAX_TEXT_LENGTH:
-            # The plain text keeps the turn of the formatted one, so replies stay in order.
-            return await self._delivery.send(
-                target.chat_id,
-                lambda: reply_rich_message(target, markdown=text),
-                fallback=lambda: target.reply_text(text),
-            )
+        def send_plain() -> Awaitable[Message]:
+            if len(text) <= MessageLimit.MAX_TEXT_LENGTH:
+                return target.reply_text(text)
+            return target.reply_document(text.encode(), filename="answer.md")
+
         if len(text) <= RICH_MESSAGE_MAX_LENGTH:
-            try:
-                return await self._delivery.send(target.chat_id, lambda: reply_rich_message(target, markdown=text))
-            except GIVE_UP_ERRORS:
-                raise
-            except TelegramError as error:
-                logger.warning(f"Telegram rejected an answer that is too long for plain text: {error}")
+            # The replacement keeps the turn of the formatted text, so replies stay in order. It is never a link:
+            # everybody can open those, so only answers that Telegram cannot show get one.
+            return await self._delivery.send(
+                target.chat_id, lambda: reply_rich_message(target, markdown=text), fallback=send_plain,
+            )
 
         if address := self._services.paste_url:
             try:
@@ -237,6 +233,4 @@ class _Chat:
             else:
                 logger.info("uploaded a long answer to the paste service")
                 return await self._delivery.send(target.chat_id, lambda: target.reply_text(link))
-        return await self._delivery.send(
-            target.chat_id, lambda: target.reply_document(text.encode(), filename="answer.md"),
-        )
+        return await self._delivery.send(target.chat_id, send_plain)

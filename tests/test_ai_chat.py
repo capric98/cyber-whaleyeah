@@ -567,22 +567,28 @@ class LongAnswerTests(ChatTestCase):
                 self.assertEqual(await self.ask(f"/{name} hi"), ["a" * 32768])
 
     async def test_formatted_text_that_is_too_long_as_plain_text(self):
+        """It becomes a file. A link would show it to everybody, although Telegram may only have been slow."""
         await self.start()
-        self.telegram.errors["sendRichMessage"] = "Bad Request: can't parse the message"
-        for name, service in self.services.items():
-            with self.subTest(name):
-                service.replies = [Reply(parts=["a" * 4096]), Reply(parts=["a" * 4097])]
-                self.assertEqual(await self.ask(f"/{name} hi"), ["a" * 4096] * 2)
-                self.assertEqual(await self.ask(f"/{name} hi"), ["a" * 4097, "https://shz.al/a/paste-name"])
+        for error in ["Bad Request: can't parse the message", "Internal Server Error"]:
+            self.telegram.errors["sendRichMessage"] = error
+            for name, service in self.services.items():
+                with self.subTest(name, error=error):
+                    service.replies = [Reply(parts=["a" * length]) for length in [4096, 4097, 32768]]
+                    self.assertEqual(await self.ask(f"/{name} hi"), ["a" * 4096] * 2)
+                    for length in [4097, 32768]:
+                        [text, (file_name, content, _)] = await self.ask(f"/{name} hi")
+                        self.assertEqual((text, file_name, content), ("a" * length, "answer.md", b"a" * length))
+                    await self.ask(f"/{name} more", reply_to_message=self.delivered[-1])
+                    self.assertEqual(service.turns(), [("user", "hi"), ("assistant", "a" * 32768), ("user", "more")])
+        self.assertEqual(self.pastes, [])
 
-    async def test_nothing_is_uploaded_for_a_chat_that_cannot_get_the_link(self):
+    async def test_no_file_for_a_chat_that_blocked_the_bot(self):
         await self.start()
         self.telegram.errors["sendRichMessage"] = BLOCKED
         for name, service in self.services.items():
             with self.subTest(name):
                 service.replies = [Reply(parts=["a" * 4097])]
                 self.assertEqual(await self.ask(f"/{name} hi"), ["a" * 4097])
-                self.assertEqual(self.pastes, [])
                 self.expect_error("gave up replying")
 
     async def test_configuration_names_the_service(self):
