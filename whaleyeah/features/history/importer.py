@@ -23,6 +23,10 @@ from .store import HistoryStore, Outcome, Save, Version
 BATCH = 1000  # messages in one transaction, so that a running bot never waits long
 BUFFER = 256 * 1024  # bytes
 
+# A value that PostgreSQL does not accept, one that breaks a rule of the tables, and None where the store needs a text or number.
+# Any other error is one of the server or the connection, and has to stop the tool.
+REFUSED = psycopg.DataError, psycopg.IntegrityError, TypeError
+
 OUTCOMES: dict[Outcome, str] = {
     "new": "new",
     "changed": "with another text or kind than before",
@@ -111,12 +115,12 @@ class Tally:
         return versions
 
     async def save(self, save: Save, versions: list[Version]) -> None:
-        """Save versions, except those that PostgreSQL refuses although they looked right."""
+        """Save versions, except those that cannot be stored although they looked right: one must not stop all others."""
         if not versions:
             return
         try:
             self.outcomes.update(await save(versions))
-        except psycopg.DataError:
+        except REFUSED:
             if len(versions) == 1:
                 self.unreadable.add(f"message {versions[0].message_id}")
                 return

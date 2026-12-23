@@ -115,14 +115,15 @@ class _Sources:
     def _add_exported(self, chat: int, message: Any) -> str:
         try:
             seen = read_exported(message, chat, self._commands, self._bots)
-            message_id = message["id"]
+            if isinstance(seen, Seen):
+                self.expectation.add_exported(seen)
+            else:
+                self.expectation.add_left_out(chat, message["id"])
         except Exception:
             self._unreadable.add(f"exported message {message.get("id") if isinstance(message, dict) else "without an id"}")
             return UNREADABLE
         if not isinstance(seen, Seen):
-            self.expectation.add_left_out(chat, message_id)
             return seen
-        self.expectation.add_exported(seen)
         first, last = self._exported_ids or (seen, seen)
         self._exported_ids = (seen if seen.id < first.id else first, seen if seen.id > last.id else last)
         return KEPT
@@ -147,18 +148,23 @@ class _Sources:
                 chat = -(10**12) - document["chat"]
                 if chat in self._chats and not self.expectation.is_exported(chat, document["mid"]):
                     self._old_imports.add(document["mid"])
+            elif isinstance(seen, Seen):
+                recent = self._is_recent(document, seen)
+                self.expectation.add_recorded(seen, recent=recent)
         except Exception:
             self._unreadable.add(f"document {document["_id"]}")
             return UNREADABLE
         if not isinstance(seen, Seen):
             return seen
-        inserted_at = getattr(document["_id"], "generation_time", None)
-        recent = max(inserted_at.timestamp() if inserted_at else 0, seen.edited) >= self._copied_at
-        self.expectation.add_recorded(seen, recent=recent)
         self._recorded[seen.chat] += 1
         self._recent += recent
         self._newer_than_the_export += seen.id > self._exported_ids[1].id
         return KEPT
+
+    def _is_recent(self, document: dict[str, Any], seen: Seen) -> bool:
+        """Whether the old bot has recorded or edited this since the copy began."""
+        inserted_at = getattr(document["_id"], "generation_time", None)
+        return max(inserted_at.timestamp() if inserted_at else 0, seen.edited) >= self._copied_at
 
     def failures(self, accepted: int, final: bool) -> list[str]:
         """What could make the tables match although something is missing."""

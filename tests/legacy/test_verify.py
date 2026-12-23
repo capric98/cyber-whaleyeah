@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 from datetime import UTC, datetime, timedelta
 import io
 from unittest.mock import patch
@@ -215,6 +216,33 @@ class SourceTests(VerifyTestCase):
                 self.assertFalse(await self.verify())
                 self.assert_reported(f"- 1 messages have another name of the sender: {message_id}")
                 self.query("UPDATE messages SET sender_name = %s WHERE message_id = %s", before, message_id)
+
+    async def test_documents_that_can_be_read_but_not_stored(self):
+        """They are counted, and all others of the same batch are stored."""
+        good = [recorded("hello", update_id=number, message_id=number) for number in range(1, 8)]
+
+        def changed(document, *place, value):
+            content = json.loads(document["json"])
+            part = content
+            for name in place[:-1]:
+                part = part[name]
+            part[place[-1]] = value
+            return document | {"json": json.dumps(content)}
+
+        self.mongodb.insert(
+            good[0], changed(good[1], "update_id", value=None), changed(good[2], "message", "date", value=None), good[3],
+            changed(good[4] | {"mid": None}, "message", "message_id", value=None),
+            changed(good[5] | {"from": None}, "message", "from", "id", value=None), good[6],
+        )
+        self.export(exported(1, "hello"))
+        report = await self.copy()
+        self.assertIn("3 new", report)
+        self.assertRegex("\n".join(report), r"4 cannot be read: (message (2|3|6|None)(, )?){4}")
+        await self.import_export()
+        self.assertEqual([message_id for message_id, in self.stored("message_id")], [1, 4, 7])
+        self.assertFalse(await self.verify())
+        self.assert_reported("- 4 documents or messages cannot be read, but 0 are accepted")
+        self.assertTrue(await self.verify(accepted=4))
 
     async def test_history_without_recorded_messages(self):
         self.mongodb.insert(old_import(1, "old"), recorded("other", update_id=1, chat={"id": 5, "type": "private"}))
