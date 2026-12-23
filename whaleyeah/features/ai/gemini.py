@@ -46,6 +46,7 @@ class _Gemini:
     attachments = frozenset({"image", "audio", "video", "document"})
 
     def __init__(self, client: genai.Client, settings: Settings) -> None:
+        self.address = client.aio.interactions.sdk_configuration.server_url
         self._client = client
         self._options = {
             "model": settings.model,

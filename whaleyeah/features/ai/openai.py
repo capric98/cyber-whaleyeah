@@ -92,6 +92,7 @@ class _OpenAI(ABC):
 
     def __init__(self, client: AsyncOpenAI, settings: Settings) -> None:
         self.attachments = frozenset({"image"} if settings.enable_vision else ())
+        self.address = str(client.base_url)
         self._client = client
         self._options = {
             "model": settings.model,
