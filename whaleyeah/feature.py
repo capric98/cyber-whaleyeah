@@ -40,9 +40,9 @@ from .tg.delivery import Delivery
 # The module below ``features`` for an entry of "plugins", which has this name or gives it as ``__module_name__``.
 # None: not a feature yet, see _add_legacy() in app.py.
 PLUGINS: dict[str, str | None] = {
-    "chatterbox": None,
+    "chatterbox": "debug.chatterbox",
     "gemini": None,
-    "inlineexample": None,
+    "inlineexample": "debug.inlineexample",
     "openai": None,
     "openai_compatible": None,
     "saucenao": None,

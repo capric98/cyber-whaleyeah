@@ -1,1 +1,0 @@
-from .chatterbox import get_handler
