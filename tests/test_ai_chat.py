@@ -295,6 +295,10 @@ class RestartTests(AITestCase):
                 ])
 
     async def test_which_changes_end_a_conversation(self):
+        def query(parameters):
+            return {"create_params": {"extra_query": parameters}}
+
+        alpha = query({"tenant": "alpha", "x": "1"})
         cases = [
             *[(name, {}, {"model": "new", "api_key": "new-key", "command": ["new", "ask"]}, True) for name in self.services],
             *[(name, {}, {"command": "new"}, False) for name in self.services],
@@ -303,6 +307,10 @@ class RestartTests(AITestCase):
                 {"endpoint": "https://ai.example/v2"}, {"endpoint": "https://other.example/v1"},
                 {"endpoint": "https://ai.example/v1", "api_type": "responses"},
             ]],
+            *[(name, alpha, query({"x": "1", "tenant": "alpha"}), True) for name in ["chat", "responses"]],
+            *[(name, alpha, query({"tenant": "beta", "x": "1"}), False) for name in ["chat", "responses"]],
+            ("chat", alpha, {}, False),
+            ("chat", {}, query(None), True),
         ]
         for name, before, after, goes_on in cases:
             with self.subTest(name, before=before, after=after):
@@ -320,6 +328,8 @@ class RestartTests(AITestCase):
                 await self.stop_bot()
                 before_it = [("user", "hi"), ANSWER] if goes_on else [("user", "Hello world")]
                 self.assertEqual(service.turns(), [*before_it, ("user", "more")])
+                sent = dict(service.requests[-1].url.params)
+                self.assertEqual(sent, after.get("create_params", {}).get("extra_query") or {})
 
 
 class DatabaseTests(AITestCase):

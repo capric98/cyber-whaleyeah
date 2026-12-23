@@ -59,17 +59,20 @@ class AddressTests(AITestCase):
             with patch.dict(os.environ, variables):
                 for name, options in [
                     ("openai", {}), ("openai", {"endpoint": "https://chat.example/v1", "api_type": "chat"}), ("gemini", {}),
+                    ("openai", {"create_params": {"extra_query": {"deep": {"on": True}, "list": ["b/", "a"], "text": "天 气&"}}}),
                 ]:
                     with self.subTest(name, variables=variables, options=options):
-                        service = self.services["chat" if options else "gemini" if name == "gemini" else "responses"]
+                        is_chat = "api_type" in options
+                        service = self.services["chat" if is_chat else "gemini" if name == "gemini" else "responses"]
                         self.websites |= dict.fromkeys(
                             ["api.openai.com", "openai-proxy.example", "gemini-proxy.example"], service,
                         )
                         await self.start_bot(plugins={name: {"api_key": KEY, "model": "m", "whitelist_chat": [42], **options}})
                         await self.ask(f"/{name} hi", chat={"id": 42, "type": "private"})
                         await self.stop_bot()
-                        path = {"openai": "/chat/completions" if options else "/responses", "gemini": "/v1beta/interactions"}[name]
-                        self.assertEqual(str(service.requests[-1].url), self.providers[-1].address.rstrip("/") + path)
+                        path = {"openai": "/chat/completions" if is_chat else "/responses", "gemini": "/v1beta/interactions"}[name]
+                        address, *query = self.providers[-1].address.split("?")
+                        self.assertEqual(str(service.requests[-1].url), "?".join([address.rstrip("/") + path, *query]))
 
 
 if __name__ == "__main__":

@@ -92,7 +92,9 @@ class _OpenAI(ABC):
 
     def __init__(self, client: AsyncOpenAI, settings: Settings) -> None:
         self.attachments = frozenset({"image"} if settings.enable_vision else ())
-        self.address = str(client.base_url)
+        # The query as the SDK sends it, but sorted, because another order means the same.
+        query = dict(sorted((settings.create_params.get("extra_query") or {}).items()))
+        self.address = str(client.base_url.copy_merge_params(client.qs.stringify(query)))
         self._client = client
         self._options = {
             "model": settings.model,
