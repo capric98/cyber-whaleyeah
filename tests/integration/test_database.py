@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+import math
 import os
 from pathlib import Path
 from secrets import token_hex
@@ -204,6 +205,19 @@ class ConnectionTests(DatabaseTestCase):
                 self.assertLess(monotonic() - started, 2)
                 release.set()
         self.assertEqual(self.of_sessions("pid"), [])
+
+    async def test_block_without_a_limit_does_not_wait_forever_for_its_connection(self):
+        name = conninfo_to_dict(self.uri)["dbname"]
+        self.addCleanup(on_server, f"ALTER DATABASE {name} ALLOW_CONNECTIONS true")
+        async with Database(self.uri) as database, database.connection(limit=math.inf) as connection:
+            on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS false")
+            with (
+                patch(f"{MODULE}.DEFAULT_LIMIT", 0.5), self.assertLogs("psycopg.pool", "WARNING"),
+                self.assertRaises(PoolTimeout),
+            ):
+                async with asyncio.timeout(10), database.connection(limit=math.inf):
+                    self.fail("connected")
+            await connection.execute("SELECT 1")  # The other block can go on.
 
     async def test_limit_cancels_the_query(self):
         async with Database(self.uri) as database:

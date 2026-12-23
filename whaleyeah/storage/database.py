@@ -4,7 +4,6 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 import logging
-import math
 from pathlib import Path
 from traceback import extract_tb
 from typing import Self
@@ -40,7 +39,6 @@ class Database:
             raise ValueError("the address of the database has to look like postgresql://user@host/name") from None
         self._pool = AsyncConnectionPool(
             self._address, name="database", open=False, min_size=1, max_size=5, check=self._check,
-            timeout=math.inf,  # connection() has a limit
             reconnect_timeout=DEFAULT_LIMIT,  # then the next request tries again at once, instead of after minutes
             reconnect_failed=self._reconnect_failed,
         )
@@ -64,11 +62,14 @@ class Database:
 
         If the wait for the connection and the block together take longer than `limit` seconds, the running query is
         cancelled and TimeoutError raised. A server that does not react can delay this by 10 seconds. If there was no
-        connection within the limit, PoolTimeout is raised, an OperationalError like that of a connection that breaks.
+        connection within the limit, or within DEFAULT_LIMIT if that is shorter, PoolTimeout is raised, an OperationalError
+        like that of a connection that breaks. So `limit=math.inf` allows a long block, but not a long wait before it.
         """
         lent = False
         try:
-            async with asyncio.timeout(limit), self._pool.connection() as connection:
+            # The pool stops trying to connect at some time. While another block has a connection, only a new request makes it
+            # begin again, so without a limit of its own this one could wait forever.
+            async with asyncio.timeout(limit), self._pool.connection(timeout=DEFAULT_LIMIT) as connection:
                 lent = True
                 yield connection
         except TimeoutError:
