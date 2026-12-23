@@ -9,6 +9,8 @@ def matches(document, query):
         match field, condition:
             case "$or", [*alternatives]:
                 matched = any(matches(document, alternative) for alternative in alternatives)
+            case "$and", [*parts]:
+                matched = all(matches(document, part) for part in parts)
             case _, {"$all": values, **rest} if not rest:
                 matched = all(value in document[field] for value in values)
             case _, {"$regex": pattern, **rest} if not rest:
@@ -44,6 +46,12 @@ class FakeHistory:
 
     async def insert_one(self, document):
         self.documents.append(document)
+
+    async def find_one_and_replace(self, query, document):
+        for index, stored in enumerate(self.documents):
+            if matches(stored, query):
+                self.documents[index] = document
+                return stored
 
     def find(self, query):
         return FakeCursor([document for document in self.documents if matches(document, query)])

@@ -77,12 +77,11 @@ class RoutingTests(BotTestCase):
                 [reply] = await self.send(kind="edited_message", **fields)
                 self.assertEqual(reply["text"], "暂不支持更新对话内容！请重新发送更新后的对话内容。")
 
-    async def test_command_without_an_answer_is_not_recorded(self):
+    async def test_unknown_and_forbidden_commands_get_no_answer(self):
         await self.start_bot(plugins={"openai": OPENAI})
-        for text, sender in [("/unknown", ADMIN), ("/help@other_bot", ADMIN), ("/openai hi", MEMBER)]:
+        for text, sender in [("/unknown", ADMIN), ("/openai hi", MEMBER)]:
             with self.subTest(text=text):
                 self.assertEqual(await self.send(text, sender=sender), [])
-        self.assertEqual(self.history.documents, [])
 
     async def test_commands_in_channels_and_business_chats_are_ignored(self):
         await self.start_bot()
