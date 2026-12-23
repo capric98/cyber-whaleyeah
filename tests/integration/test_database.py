@@ -20,7 +20,6 @@ from whaleyeah.storage.database import MIGRATIONS, Database
 MODULE = "whaleyeah.storage.database"
 
 
-
 class MigrationTests(DatabaseTestCase):
     def setUp(self):
         super().setUp()
@@ -211,30 +210,36 @@ class ConnectionTests(DatabaseTestCase):
 
 
 class PasswordTests(DatabaseTestCase):
-    SECRET = "hunter2"
+    """The role of these tests may do nothing but log in and use its own database, which is also enough for the bot."""
 
     @classmethod
     def setUpClass(cls):
-        role = f"whaleyeah_test_{token_hex(8)}"
-        on_server(f"CREATE ROLE {role} LOGIN SUPERUSER PASSWORD '{cls.SECRET}'")
+        role, cls.password = f"whaleyeah_test_{token_hex(8)}", token_hex(16)
+        on_server(f"CREATE ROLE {role} LOGIN PASSWORD '{cls.password}'")
         cls.addClassCleanup(on_server, f"DROP ROLE {role}")
-        super().setUpClass()  # after the role, so that the database, where the role owns the tables, is dropped before it
-        cls.address = make_conninfo(**{**conninfo_to_dict(cls.uri), "user": role, "password": None})
+        super().setUpClass()  # after the role, so that its database is dropped before it
+        address = conninfo_to_dict(cls.uri)
+        on_server(f"ALTER DATABASE {address['dbname']} OWNER TO {role}")
+        cls.address = make_conninfo(**{**address, "user": role, "password": None})
 
     async def test_password_comes_from_the_address_or_the_environment(self):
-        for uri, environment in ((make_conninfo(self.address, password=self.SECRET), "wrong"), (self.address, self.SECRET)):
+        in_address = make_conninfo(self.address, password=self.password)
+        for uri, environment in ((in_address, "wrong"), (self.address, self.password)):
             with patch.dict(os.environ, PGPASSWORD=environment):
                 async with Database(uri) as database, database.connection() as connection:
-                    self.assertEqual(connection.info.password, self.SECRET)
+                    self.assertEqual(connection.info.password, self.password)
 
     def test_address_that_cannot_be_read_is_not_shown(self):
-        for uri in ("mongodb://bot:hunter2@db/history", "postgresql://bot:hunter2%zz@db/history", "password=hunter2 host"):
-            with self.subTest(uri=uri), self.assertRaisesRegex(ValueError, "address of the database") as caught:
+        for uri in (
+            f"mongodb://bot:{self.password}@db/history", f"postgresql://bot:{self.password}%zz@db/history",
+            f"password={self.password} host",
+        ):
+            with self.assertRaisesRegex(ValueError, "address of the database") as caught:
                 Database(uri)
-            self.assertNotIn(self.SECRET, "".join(format_exception(caught.exception)))
+            self.assertNotIn(self.password, "".join(format_exception(caught.exception)))
 
     async def test_server_that_is_away_for_a_moment(self):
-        uri = make_conninfo(self.address, password=self.SECRET)
+        uri = make_conninfo(self.address, password=self.password)
         name = conninfo_to_dict(uri)["dbname"]
         async with Database(uri) as database:
             on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS false")
@@ -251,4 +256,4 @@ class PasswordTests(DatabaseTestCase):
                     await connection.execute("SELECT 1")
         self.assertIn("error connecting", "".join(logs.output))
         for text in (*logs.output, *format_exception(caught.exception), *format_exception(refused.exception)):
-            self.assertNotIn(self.SECRET, text)
+            self.assertNotIn(self.password, text)
