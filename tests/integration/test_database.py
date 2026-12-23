@@ -50,7 +50,7 @@ class MigrationTests(DatabaseTestCase):
         applied = self.applied()
         self.assertEqual([file for file, _ in applied], sorted(path.name for path in MIGRATIONS.iterdir()))
         self.assertEqual([record.levelname for record in logs.records], ["INFO"] * len(applied))
-        self.assertEqual(self.tables(), {"messages", "message_originals", "feature_state", "schema_version"})
+        self.assertEqual(self.tables(), {"messages", "message_originals", "feature_state", "ai_memory", "schema_version"})
 
         with self.assertNoLogs(MODULE):
             async with Database(self.uri):
