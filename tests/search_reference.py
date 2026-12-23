@@ -36,27 +36,32 @@ def words(query: str) -> list[str]:
 
 
 def find(query: str, texts: dict[int, str]) -> list[int]:
-    """The first search. A higher number is a newer message."""
+    """The first search. A higher number is a newer message.
+
+    The patterns alone decide. The keys, which PostgreSQL also needs, must not hide any of these messages.
+    """
     wanted = first_search(words(query))
     if wanted is None:
         return []
-    return [
-        number for number in sorted(texts, reverse=True)
-        if search_keys(texts[number]).issuperset(wanted.keys)
-        and all(re.search(pattern, search_text(texts[number])) for pattern in wanted.patterns)
-    ]
+    found = [number for number in sorted(texts, reverse=True)
+             if all(re.search(pattern, search_text(texts[number])) for pattern in wanted.patterns)]
+    for number in found:
+        assert search_keys(texts[number]).issuperset(wanted.keys), f"the keys of {query!r} hide {texts[number]!r}"
+    return found
 
 
 def find_nearest(query: str, texts: dict[int, str]) -> list[int]:
-    """The second search."""
+    """The second search. Here, too, the keys must not hide anything."""
     conditions = second_search(words(query))
     ranks = {}
     for number, text in texts.items():
-        keys, spelling = search_keys(text), search_text(text)
-        met = [condition for condition in conditions
-               if any(keys.issuperset(wanted) for wanted in condition.keys) and re.search(condition.near, spelling)]
+        spelling = search_text(text)
+        met = [condition for condition in conditions if re.search(condition.near, spelling)]
         if met:
             ranks[number] = len(met), sum(bool(re.search(condition.exact, spelling)) for condition in met)
+            keys = search_keys(text)
+            for condition in met:
+                assert any(keys.issuperset(wanted) for wanted in condition.keys), f"the keys of {query!r} hide {text!r}"
     best = max(ranks.values(), default=None)
     return [number for number in sorted(ranks, reverse=True) if ranks[number] == best][:20]
 

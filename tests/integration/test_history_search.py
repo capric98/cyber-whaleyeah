@@ -132,6 +132,12 @@ class SearchTests(SearchTestCase):
         self.assertEqual((await self.find("dokcer iphnoe 日志"))[0], [1])
         self.assertEqual((await self.find("dokcer iphnoe 备份"))[0], [2])
 
+    async def test_mistake_is_not_a_line_break(self):
+        # In PostgreSQL a dot also stands for a line break, in Python it does not.
+        await self.save({1: "睡\n觉", 2: "王\n明"})
+        for query in ("睡觉", "王晓明"):
+            self.assertEqual((await self.find(query))[0], [])
+
     async def test_no_search_shows_another_chat(self):
         everything = {1: "docker 日志", 2: "docker 又挂了", 3: "备份日志"}
         await self.save(everything)
