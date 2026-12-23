@@ -6,6 +6,7 @@ tables. How the documents and the export are read is in ``evidence``, which vers
 """
 
 import asyncio
+import json
 import math
 import re
 from collections import Counter, defaultdict
@@ -19,7 +20,7 @@ from ...storage.database import Database
 from ...storage.status import Status, only_tool, permit_start, read_status, withdraw_permission
 from ...tg.commands import NON_ASCII
 from ...tool import Ids, Problem, Progress, say
-from .evidence import OLD_IMPORT, Export, Seen, read_document, read_exported
+from .evidence import OLD_IMPORT, Export, Seen, bots_in, read_document, read_exported
 from .expectation import Expectation, State, Wanted
 from .mongodb import OldHistory
 from .tables import Tables, tables_at_one_moment
@@ -88,6 +89,8 @@ class _Sources:
         self._recent = 0
         self._newer_than_the_export = 0
         self._old_imports = Ids()  # those that the export does not have
+        self._senders: Counter[int] = Counter()  # of the exported messages that belong into the history
+        self._known_bots: set[int] = set()  # by MongoDB
 
     async def read_export(self, path: str | PathLike[str]) -> None:
         try:
@@ -127,6 +130,7 @@ class _Sources:
             return UNREADABLE
         if not isinstance(seen, Seen):
             return seen
+        self._senders[seen.sender] += 1
         first, last = self._exported_ids or (seen, seen)
         self._exported_ids = (seen if seen.id < first.id else first, seen if seen.id > last.id else last)
         return KEPT
@@ -148,10 +152,10 @@ class _Sources:
         try:
             seen = read_document(document, self._chats, self._commands)
             if seen is OLD_IMPORT:
-                chat = -(10**12) - document["chat"]
-                if chat in self._chats and not self.expectation.is_exported(chat, document["mid"]):
-                    self._old_imports.add(document["mid"])
-            elif isinstance(seen, Seen):
+                self._add_old_import(-(10**12) - document["chat"], document["mid"])
+            else:
+                self._known_bots.update(bots_in(json.loads(document["json"])))
+            if isinstance(seen, Seen):
                 recent = self._is_recent(document, seen)
                 self.expectation.add_recorded(seen, recent=recent)
         except Exception:
@@ -163,6 +167,10 @@ class _Sources:
         self._recent += recent
         self._newer_than_the_export += seen.id > self._exported_ids[1].id
         return KEPT
+
+    def _add_old_import(self, chat: int, message_id: int) -> None:
+        if chat in self._chats and not self.expectation.is_exported(chat, message_id):
+            self._old_imports.add(message_id)
 
     def _is_recent(self, document: dict[str, Any], seen: Seen) -> bool:
         """Whether the old bot has recorded or edited this since the copy began."""
@@ -180,6 +188,11 @@ class _Sources:
             failures.append(f"{len(self._unreadable):,} documents or messages cannot be read, but {accepted:,} are accepted")
         if self._undelivered:
             failures.append(f"MongoDB has {self._undelivered:,} more documents than it has delivered")
+        if bots := sorted(self._known_bots & self._senders.keys()):
+            failures.append(
+                f"{sum(self._senders[bot] for bot in bots):,} exported messages are from other bots. Begin again with copy, and give "
+                f"import-history and verify the options {" ".join(f"--skip-sender {bot}" for bot in bots)}"
+            )
         if final and self._recent:
             failures.append(f"{self._recent:,} documents are newer than the beginning of the copy, so the old bot was still running")
         if final and self._newer_than_the_export > NEWER_THAN_THE_EXPORT:

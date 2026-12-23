@@ -105,6 +105,13 @@ def sent_message(update: dict[str, Any]) -> dict[str, Any]:
     return message
 
 
+def bots_in(update: dict[str, Any]) -> list[int]:
+    """Return who of the senders of the message and of the one that it replies to is a bot. An export does not tell that."""
+    message = sent_message(update)
+    senders = [part.get("from", {}) for part in (message, message.get("reply_to_message", {}))]
+    return [sender["id"] for sender in senders if sender.get("is_bot")]
+
+
 def read_exported(
     message: dict[str, Any], chat: int, commands: Collection[str | NON_ASCII], bots: Collection[int],
 ) -> Seen | str:

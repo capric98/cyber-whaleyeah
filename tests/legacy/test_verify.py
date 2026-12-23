@@ -11,7 +11,7 @@ from psycopg.errors import ReadOnlySqlTransaction
 
 from fake_export import GROUP_ID, exported, service, write_export
 from fake_server import configured
-from fake_telegram import BOT_ID, MEMBER, FakeTelegram
+from fake_telegram import BOT_ID, MEMBER, FakeTelegram, message
 from integration.postgres import make_ready
 from legacy.fake_mongodb import ADDRESS, document_of, examples, old_import, recorded
 from legacy.move import MoveTestCase, with_sorted_ids
@@ -169,6 +169,30 @@ class DifferenceTests(VerifyTestCase):
         self.assertTrue(await self.verify(bots=[99]))
         self.assertFalse(await self.verify())
         self.assert_reported("- 1 messages are missing: 2")
+
+    async def test_bots_that_the_import_should_have_left_out(self):
+        """MongoDB knows who is a bot, by what it has written or by replies to that. The placeholders for channels do not matter."""
+        def bot(number):
+            return {"id": number, "is_bot": True, "first_name": "Bot"}
+
+        self.mongodb.insert(
+            recorded("hello", update_id=1, message_id=1), recorded("a", update_id=2, message_id=2, sender=bot(98)),
+            recorded("b", update_id=3, message_id=4, reply_to_message=message("c", sender=bot(99), message_id=3)),
+            recorded("d", update_id=4, message_id=5, sender=bot(136817688)), recorded("e", update_id=5, message_id=6, sender=bot(97)),
+        )
+        self.export(exported(1, "hello"), exported(2, "a", from_id="user98"), exported(3, "c", from_id="user99"), exported(4, "b"),
+                    exported(5, "d", from_id="channel5"), exported(7, "f", from_id="user99"))
+        await self.copy()
+        await self.import_export()
+        self.assertFalse(await self.verify())
+        self.assertEqual(self.report[-2:], [
+            "NOT EVERYTHING IS RIGHT:",
+            "- 3 exported messages are from other bots. Begin again with copy, and give import-history and verify the options "
+            "--skip-sender 98 --skip-sender 99",
+        ])
+        await self.copy()
+        await self.import_export(bots=[98, 99])
+        self.assertTrue(await self.verify(bots=[98, 99], final=True))
 
 
 class SourceTests(VerifyTestCase):

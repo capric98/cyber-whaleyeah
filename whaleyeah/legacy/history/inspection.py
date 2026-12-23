@@ -9,7 +9,7 @@ from typing import Any
 
 from ...tg.commands import NON_ASCII
 from ...tool import Ids, Progress, say
-from .evidence import OLD_IMPORT, Seen, read_document, sent_message
+from .evidence import OLD_IMPORT, Seen, bots_in, read_document, sent_message
 from .mongodb import OldHistory
 
 
@@ -65,7 +65,7 @@ class _Findings:
                 continue
 
             self._recorded[document["chat"]] += 1
-            self._bots.update(user["id"] for user in _users(message) if user.get("is_bot"))
+            self._bots.update(bots_in(update))
             if document["chat"] not in self._chats:
                 continue
             self._outcomes["to be copied" if isinstance(seen, Seen) else seen] += 1
@@ -93,8 +93,3 @@ class _Findings:
                 f"verify the options {" ".join(f"--skip-sender {bot}" for bot in bots)}"
             ] if bots else []),
         ]
-
-
-def _users(message: dict[str, Any]) -> list[dict[str, Any]]:
-    """Who has written the message and the one that it replies to."""
-    return [part["from"] for part in (message, message.get("reply_to_message", {})) if "from" in part]
