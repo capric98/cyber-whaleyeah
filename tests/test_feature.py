@@ -26,7 +26,7 @@ class EntryTests(unittest.TestCase):
         self.enterContext(known_feature("clock", settings=JobSettings, registry=JOBS))
 
     def read(self, **settings):
-        database = {"uri": "mongodb://127.0.0.1", "db_name": "whaleyeah", "IWAKU_GROUP_ID": -1001145141919}
+        database = {"uri": "postgresql://127.0.0.1/whaleyeah", "IWAKU_GROUP_ID": -1001145141919}
         return read_entries(Settings.model_validate({"token": "1:a", "database": database, **settings}))
 
     def complaints(self, **settings):

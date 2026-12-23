@@ -142,7 +142,7 @@ class FeatureSettings(SettingsModel):
 
 class DatabaseSettings(SettingsModel):
     uri: SecretStr  # may contain a password
-    db_name: str
+    db_name: str = "whaleyeah"  # of the old database in MongoDB; the address of PostgreSQL contains the name
     group_ids: Annotated[tuple[int, ...], PlainValidator(_history_chats), Field(alias="IWAKU_GROUP_ID")]
     use_text_search: Any = None  # a former option without effect
 

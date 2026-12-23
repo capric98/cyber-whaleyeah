@@ -18,7 +18,7 @@ from whaleyeah.config import (
 
 
 SAMPLE = Path(__file__).parent.parent / "config.sample.json"
-DATABASE = {"uri": "mongodb://127.0.0.1", "db_name": "whaleyeah", "IWAKU_GROUP_ID": -1001145141919}
+DATABASE = {"uri": "postgresql://127.0.0.1/whaleyeah", "IWAKU_GROUP_ID": -1001145141919}
 WEBHOOK = {"webhook": "https://bot.example.com/path", "listen": "127.0.0.1:8443", "secret": "webhook-password"}
 
 
@@ -66,8 +66,7 @@ class AcceptedTests(ConfigTestCase):
         settings, complaints = self.load()
         self.assertEqual(complaints, [])
         self.assertEqual((settings.log_level, settings.plugins, settings.jobs), (logging.INFO, {}, {}))
-        self.assertEqual(settings.database.uri.get_secret_value(), "mongodb://127.0.0.1")
-        self.assertEqual(settings.database.db_name, "whaleyeah")
+        self.assertEqual(settings.database.uri.get_secret_value(), "postgresql://127.0.0.1/whaleyeah")
 
     def test_log_level_may_have_any_name_that_logging_knows_in_any_case(self):
         for name, level in {
@@ -105,6 +104,11 @@ class AcceptedTests(ConfigTestCase):
                 _, complaints = self.load(markdown_customize=value, database=DATABASE | {"use_text_search": value})
                 self.assertEqual(complaints, [])
 
+    def test_name_of_the_old_database_is_optional(self):
+        for name, settings in [("whaleyeah", {}), ("old", {"db_name": "old"})]:
+            with self.subTest(name):
+                self.assertEqual(self.load(database=DATABASE | settings)[0].database.db_name, name)
+
     def test_secret_and_address_do_not_matter_without_a_webhook(self):
         for value in [None, "", 7, "two words", ["list"], {"a": 1}]:
             with self.subTest(value=value):
@@ -121,7 +125,7 @@ class AcceptedTests(ConfigTestCase):
         self.assertEqual(settings.plugins, {"openai": {"create_params": {"temperature": 3}}})
 
     def test_settings_hide_what_is_secret(self):
-        settings, _ = self.load(**WEBHOOK, database=DATABASE | {"uri": "mongodb://user:password@host"})
+        settings, _ = self.load(**WEBHOOK, database=DATABASE | {"uri": "postgresql://user:password@host/name"})
         for secret in ["fake-secret", "webhook-password", "user:password"]:
             self.assertNotIn(secret, repr(settings))
 
@@ -130,7 +134,7 @@ class RefusedTests(ConfigTestCase):
     def test_all_mistakes_are_named_at_once(self):
         mistakes = self.mistakes("token", log_level="loud", database={"uri": 5, "Uri": "x"}, plugins=[], jobs="x", tokne="1:2")
         self.assertEqual([mistake.split(":")[0] for mistake in mistakes], [
-            "token", "log_level", "database.uri", "database.db_name", "database.IWAKU_GROUP_ID", "database.Uri",
+            "token", "log_level", "database.uri", "database.IWAKU_GROUP_ID", "database.Uri",
             "plugins", "jobs", "tokne",
         ])
         self.assertIn("log_level: must be one of critical, fatal, error, warn, warning, info, debug, notset", mistakes)
@@ -143,7 +147,7 @@ class RefusedTests(ConfigTestCase):
         for key, value in {
             "token": ["", 5, None], "log_level": [10, None, "", "verbose"], "webhook": ["", None, 5],
             "listen": ["0.0.0.0", ":", "0.0.0.0:http", 10000, None, ""],
-            "database": [None, "mongodb://127.0.0.1", []], "plugins": [None, ["openai"]], "jobs": [None, 5],
+            "database": [None, "postgresql://127.0.0.1/whaleyeah", []], "plugins": [None, ["openai"]], "jobs": [None, 5],
             "paste_url": ["shz.al", "ftp://shz.al/", "https://", "https://shz.al/ /", 5, True, ["https://shz.al/"]],
         }.items():
             for wrong in value:

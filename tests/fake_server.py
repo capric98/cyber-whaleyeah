@@ -22,7 +22,7 @@ from whaleyeah.__main__ import main
 def configured(telegram, log, *, database=None, **settings):
     """Give the path of a configuration. The bot talks to the fake Telegram, and what goes to stderr goes to the log."""
     database = {
-        "uri": "postgresql://127.0.0.1/whaleyeah", "db_name": "whaleyeah", "IWAKU_GROUP_ID": -1001145141919,
+        "uri": "postgresql://127.0.0.1/whaleyeah", "IWAKU_GROUP_ID": -1001145141919,
         **(database or {}),
     }
     loggers = [logging.getLogger(name) for name in [None, "whaleyeah", "httpx", "httpx2", "psycopg.pool", "pymongo"]]
