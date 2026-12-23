@@ -9,7 +9,7 @@ from telegram.constants import ParseMode
 
 logger = logging.getLogger(__name__)
 
-def get_handler(config: dict) -> InlineQueryHandler:
+def get_handler(config: dict, _services: object) -> InlineQueryHandler:
     logger.warn(DeprecationWarning("This plugin is for debug only!!!"))
     return InlineQueryHandler(callback=inline_query)
 

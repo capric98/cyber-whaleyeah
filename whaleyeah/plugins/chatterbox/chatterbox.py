@@ -6,7 +6,7 @@ from telegram.constants import ParseMode
 
 logger = logging.getLogger(__name__)
 
-def get_handler(config: dict) -> MessageHandler:
+def get_handler(config: dict, _services: object) -> MessageHandler:
     logger.warn(DeprecationWarning("This plugin is for debug only!!!"))
     return MessageHandler(
         filters=None,

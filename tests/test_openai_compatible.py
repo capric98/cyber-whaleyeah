@@ -8,15 +8,23 @@ from unittest.mock import AsyncMock, Mock, patch
 from telegram.error import BadRequest, Forbidden, TimedOut
 
 from fake_telegram import flood
+from whaleyeah.feature import Services
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
-from whaleyeah.tg import delivery
-from whaleyeah.tg.delivery import pause_chat
+from whaleyeah.tg.delivery import Delivery
 
 
 class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        telegram = SimpleNamespace(
+            name="@whale", token="123456:secret",
+            get_chat_administrators=AsyncMock(return_value=(SimpleNamespace(user=SimpleNamespace(id=42)),)),
+        )
+        self.delivery = Delivery(telegram)
         with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):
-            self.bot = OpenAICompatibleBot({"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]})
+            self.bot = OpenAICompatibleBot(
+                {"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]},
+                Services(bot=telegram, delivery=self.delivery),
+            )
         self.bot._build_message_from_tg_message = AsyncMock(return_value={"role": "user", "content": "hi"})
 
         async def stream(messages):
@@ -25,10 +33,6 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.02)
 
         self.bot._stream_response_text = stream
-        telegram = SimpleNamespace(
-            name="@whale", token="123456:secret",
-            get_chat_administrators=AsyncMock(return_value=(SimpleNamespace(user=SimpleNamespace(id=42)),)),
-        )
         self.message = SimpleNamespace(
             text="/openai hi", caption=None, id=1, chat_id=10, reply_to_message=None,
             message_thread_id=None, get_bot=lambda: telegram,
@@ -46,7 +50,6 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
             patch("whaleyeah.tg.drafts.RICH_DRAFT_INTERVAL", 0.01),
             patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(delivery.chat_gates, clear=True),
             patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.reply_rich_message", self.reply),
         ]:
             patcher.start()
@@ -91,16 +94,16 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
             yield "never"
 
         self.bot._stream_response_text = stream
-        pause_chat(10, flood(120))
+        self.delivery.pause(10, flood(120))
         await self.bot.callback(self.update, SimpleNamespace())
         self.bot._build_message_from_tg_message.assert_not_awaited()
         generated.assert_not_awaited()
         self.drafts.assert_not_awaited()
         self.reply.assert_not_awaited()
 
-        delivery.chat_gates.clear()
+        self.message.chat_id = 11
         self.message.text = "/openai"
-        pause_chat(10, flood(0.1))
+        self.delivery.pause(11, flood(0.1))
         paused_at = asyncio.get_running_loop().time()
         await self.bot.callback(self.update, self.context)
         self.message.reply_text.assert_awaited_once_with("食用方式：/openai 你好")
@@ -203,7 +206,7 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.message.reply_text.await_count, 2)
         self.assertEqual(self.message.reply_text.await_args.args, ("plain text failed",))
-        self.assertGreater(delivery.chat_gates[10].paused_until, asyncio.get_running_loop().time() + 100)
+        self.assertGreater(self.delivery.gate(10).paused_until, asyncio.get_running_loop().time() + 100)
 
 
 if __name__ == "__main__":

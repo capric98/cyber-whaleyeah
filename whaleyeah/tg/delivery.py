@@ -3,11 +3,11 @@ import contextlib
 import logging
 import warnings
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from datetime import timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
-from telegram import Message
+from telegram import Bot, Message
 from telegram.error import ChatMigrated, Forbidden, RetryAfter
 from telegram.warnings import PTBDeprecationWarning
 
@@ -18,12 +18,13 @@ logger = logging.getLogger(__name__)
 # FAQ advises for a single chat, and 3.2 s apart in groups, which allow 20
 # messages a minute (at most 19 in any 60 s).
 # https://core.telegram.org/bots/faq#my-bot-is-hitting-limits-how-do-i-avoid-this
-# These limits cover the calls made through this module, i.e. the AI answers;
-# other senders, such as /help and scheduled notifications, are not counted.
+# These limits cover the messages sent through Delivery. Others are not counted.
 _CHAT_MESSAGE_GAP = 1.0
 _GROUP_MESSAGE_GAP = 3.2
-# A reply that would wait longer than this for flood control is given up.
+# A message that would wait longer than this for flood control is given up.
 FLOOD_MAX_DELAY = 60.0
+# How often a message is tried while Telegram answers with flood control.
+_FLOOD_ATTEMPTS = 3
 
 
 def retry_after_seconds(error: RetryAfter) -> float:
@@ -59,8 +60,8 @@ class _Abortable(Protocol):
     def abort(self, reason: str) -> None: ...
 
 
-class _ChatGate:
-    """Flood-control state shared by every answer in one chat.
+class ChatGate:
+    """Flood-control state shared by everything that is sent to one chat.
 
     ``turn`` is a first-come, first-served lock: draft, typing and final-reply
     calls to the chat take turns in arrival order, so concurrent answers slow
@@ -141,114 +142,134 @@ class _ChatGate:
         return self.queued == 0 and not self.streams and max(self.next_call, self.next_message, self.paused_until) <= now
 
 
-chat_gates: dict[int | str, _ChatGate] = {}
-
-
-def chat_gate(chat_id: int | str) -> _ChatGate:
-    if (gate := chat_gates.get(chat_id)) is None:
-        # Sweeping on every new chat keeps the map to the chats still constrained.
-        _forget_idle_chat_gates(asyncio.get_running_loop().time())
-        gate = chat_gates[chat_id] = _ChatGate()
-    return gate
-
-
-def _forget_idle_chat_gates(now: float) -> None:
-    # An idle gate constrains nothing, so dropping it is safe.
-    for chat_id, gate in list(chat_gates.items()):
-        if gate.idle(now):
-            del chat_gates[chat_id]
-
-
 def _message_gap(chat_id: int | str) -> float:
     # Users have positive ids; groups and channels negative ids or @usernames.
     return _CHAT_MESSAGE_GAP if isinstance(chat_id, int) and chat_id > 0 else _GROUP_MESSAGE_GAP
 
 
-def pause_chat(chat_id: int | str, error: RetryAfter) -> None:
-    """Pause every call to a chat for Telegram's retry time."""
-    delay = retry_after_seconds(error)
-    chat_gate(chat_id).pause_until(asyncio.get_running_loop().time() + delay)
-    logger.warning(f"flood control exceeded, pausing calls to chat {chat_id} for {delay:g} seconds")
+class Delivery:
+    """Sends messages within Telegram's flood limits.
 
-
-def check_flood_control(chat_id: int | str, max_delay: float = FLOOD_MAX_DELAY) -> None:
-    """Raise ``RetryAfter`` if the chat is paused for longer than a reply would wait.
-
-    Check before costly work, such as generating an answer, whose reply would
-    only be given up.
+    Messages to one chat go out one after the other, with a gap between them. If Telegram asks the bot to wait,
+    everything for that chat waits. Other chats are not affected.
     """
-    if (gate := chat_gates.get(chat_id)) is not None:
-        gate.check_pause(asyncio.get_running_loop().time() + max_delay)
 
+    def __init__(self, bot: Bot) -> None:
+        self.bot = bot
+        self._gates: dict[int | str, ChatGate] = {}
 
-def reply_blocked_by_flood_control(chat_id: int | str) -> bool:
-    """Whether a reply to the chat would be given up, logging why if so."""
-    try:
-        check_flood_control(chat_id)
-    except RetryAfter as e:
-        logger.error(f"skipped answering chat {chat_id} under flood control: {e}")
-        return True
-    return False
+    async def reply_text(self, message: Message, text: str, **options: Any) -> Message | None:
+        """Reply with a text; ``options`` are those of ``Message.reply_text``. If the chat cannot get it, return None.
 
+        The log says why.
+        """
+        try:
+            return await self.send(message.chat_id, lambda: message.reply_text(text, **options))
+        except GIVE_UP_ERRORS as e:
+            logger.error(f"gave up replying: {e}")
+            return None
 
-async def retry_on_flood[T](
-    send: Callable[[], Awaitable[T]],
-    *,
-    chat_id: int | str,
-    fallback: Callable[[], Awaitable[T]] | None = None,
-    attempts: int = 3,
-    max_delay: float = FLOOD_MAX_DELAY,
-) -> T:
-    """Send a normal message to a chat in its turn, retrying after flood control.
+    async def notify[C: int | str](self, chat_ids: Iterable[C], text: str, **options: Any) -> list[C]:
+        """Send a text to several chats at the same time; ``options`` are those of ``Bot.send_message``.
 
-    The send waits for the calls queued before it, for any flood pause
-    (including extensions made meanwhile), and for the gap after the previous
-    message, which is longer in groups. Each retry waits at least the time
-    Telegram asked for. The send keeps its turn across up to ``attempts`` flood
-    errors and, if ``send`` fails otherwise, for ``fallback``, so messages stay
-    in order. If the chat is unreachable, ``fallback`` could not arrive either
-    and is not tried. No attempt starts more than ``max_delay`` after the call;
-    past that, it gives up with ``RetryAfter``.
-    """
-    loop = asyncio.get_running_loop()
-    queued_at = loop.time()
-    deadline = queued_at + max_delay
-    gate = chat_gate(chat_id)
-    floods = 0
-    async with gate.turn(deadline):
-        while True:
-            if gate.unreachable_at >= queued_at:
-                raise ReplyUndeliverable(f"chat {chat_id} became unreachable")
-            while (resume_at := max(gate.paused_until, gate.next_message)) > loop.time():
-                if resume_at > deadline:
-                    raise gate.flood_error()
-                await asyncio.sleep(resume_at - loop.time())
-            if loop.time() > deadline:
-                # e.g. a fallback after a slow failed send
-                raise gate.flood_error()
-            gate.next_message = loop.time() + _message_gap(chat_id)
+        Return the chats that got it. The log says why others did not.
+        """
+        async def reaches(chat_id: C) -> bool:
             try:
-                return await send()
-            except UNREACHABLE_ERRORS as e:
-                gate.mark_unreachable(e)
-                raise
-            except RetryAfter as e:
-                pause_chat(chat_id, e)
-                floods += 1
-                if floods >= attempts or gate.paused_until > deadline:
-                    raise
-                logger.warning(f"retrying the message after flood control (attempt {floods + 1} of {attempts})")
+                await self.send(chat_id, lambda: self.bot.send_message(chat_id, text, **options))
             except Exception as e:
-                if fallback is None:
+                logger.warning(f"could not notify chat {chat_id}: {e}")
+                return False
+            return True
+
+        chat_ids = list(chat_ids)
+        reached = await asyncio.gather(*map(reaches, chat_ids))
+        return [chat_id for chat_id, was_reached in zip(chat_ids, reached, strict=True) if was_reached]
+
+    async def send[T](
+        self,
+        chat_id: int | str,
+        send: Callable[[], Awaitable[T]],
+        *,
+        fallback: Callable[[], Awaitable[T]] | None = None,
+    ) -> T:
+        """Send any other message: await ``send()``, which calls the Bot API, when it is the chat's turn.
+
+        The message waits for those queued before it, for any flood pause
+        (including extensions made meanwhile), and for the gap after the previous
+        message, which is longer in groups. After a flood error it is sent again,
+        no sooner than Telegram asked for, and keeps its turn meanwhile. If
+        ``send`` fails otherwise, ``fallback`` takes the same turn, so messages
+        stay in order. If the chat is unreachable, ``fallback`` could not arrive
+        either and is not tried. Nothing is sent more than ``FLOOD_MAX_DELAY``
+        after the call; past that, it gives up with ``RetryAfter``.
+        """
+        loop = asyncio.get_running_loop()
+        queued_at = loop.time()
+        deadline = queued_at + FLOOD_MAX_DELAY
+        gate = self.gate(chat_id)
+        floods = 0
+        async with gate.turn(deadline):
+            while True:
+                if gate.unreachable_at >= queued_at:
+                    raise ReplyUndeliverable(f"chat {chat_id} became unreachable")
+                while (resume_at := max(gate.paused_until, gate.next_message)) > loop.time():
+                    if resume_at > deadline:
+                        raise gate.flood_error()
+                    await asyncio.sleep(resume_at - loop.time())
+                if loop.time() > deadline:
+                    # e.g. a fallback after a slow failed send
+                    raise gate.flood_error()
+                gate.next_message = loop.time() + _message_gap(chat_id)
+                try:
+                    return await send()
+                except UNREACHABLE_ERRORS as e:
+                    gate.mark_unreachable(e)
                     raise
-                logger.warning(f"failed to send the message, sending the fallback: {e}")
-                send, fallback = fallback, None
+                except RetryAfter as e:
+                    self.pause(chat_id, e)
+                    floods += 1
+                    if floods >= _FLOOD_ATTEMPTS or gate.paused_until > deadline:
+                        raise
+                    logger.warning(
+                        f"retrying the message after flood control (attempt {floods + 1} of {_FLOOD_ATTEMPTS})"
+                    )
+                except Exception as e:
+                    if fallback is None:
+                        raise
+                    logger.warning(f"failed to send the message, sending the fallback: {e}")
+                    send, fallback = fallback, None
 
+    def can_answer(self, chat_id: int | str) -> bool:
+        """Ask before costly work, such as generating an answer, whether a message would arrive. If not, log that."""
+        try:
+            self.check_pause(chat_id)
+        except RetryAfter as e:
+            logger.error(f"skipped answering chat {chat_id} under flood control: {e}")
+            return False
+        return True
 
-async def reply_text_in_turn(message: Message, text: str) -> Message | None:
-    """Reply with plain text in the chat's turn; give up, logging, if it cannot arrive."""
-    try:
-        return await retry_on_flood(lambda: message.reply_text(text), chat_id=message.chat_id)
-    except GIVE_UP_ERRORS as e:
-        logger.error(f"gave up replying: {e}")
-        return None
+    def check_pause(self, chat_id: int | str) -> None:
+        """Raise ``RetryAfter`` if the chat is paused for longer than a message would wait."""
+        if (gate := self._gates.get(chat_id)) is not None:
+            gate.check_pause(asyncio.get_running_loop().time() + FLOOD_MAX_DELAY)
+
+    def pause(self, chat_id: int | str, error: RetryAfter) -> None:
+        """Pause every call to a chat for Telegram's retry time. ``send`` does this itself."""
+        delay = retry_after_seconds(error)
+        self.gate(chat_id).pause_until(asyncio.get_running_loop().time() + delay)
+        logger.warning(f"flood control exceeded, pausing calls to chat {chat_id} for {delay:g} seconds")
+
+    def gate(self, chat_id: int | str) -> ChatGate:
+        """Return the state of a chat, for the draft streams, which take turns with the messages."""
+        if (gate := self._gates.get(chat_id)) is None:
+            # Sweeping on every new chat keeps the map to the chats still constrained.
+            self._forget_idle_gates(asyncio.get_running_loop().time())
+            gate = self._gates[chat_id] = ChatGate()
+        return gate
+
+    def _forget_idle_gates(self, now: float) -> None:
+        # An idle gate constrains nothing, so dropping it is safe.
+        for chat_id, gate in list(self._gates.items()):
+            if gate.idle(now):
+                del self._gates[chat_id]

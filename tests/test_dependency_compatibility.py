@@ -4,7 +4,7 @@ import asyncio
 import io
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx2
 import ijson
@@ -121,7 +121,7 @@ class OpenAICompatibilityTests(unittest.IsolatedAsyncioTestCase):
                                 "stream": stream, "create_params": {
                                     "temperature": 0.5, "extra_body": {"custom_option": True},
                                 },
-                            })
+                            }, Mock())
                         messages = [{"role": "user", "content": "hi"}]
                         text = "".join([part async for part in bot._stream_response_text(messages)])
                     self.assertEqual(text, "Hello world")
@@ -154,7 +154,7 @@ class OpenAICompatibilityTests(unittest.IsolatedAsyncioTestCase):
                 ))
                 async with AsyncOpenAI(api_key="test-key", http_client=httpx2.AsyncClient(transport=transport)) as client:
                     with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI", return_value=client):
-                        bot = OpenAICompatibleBot({"api_key": "test-key", "model": "test-model"})
+                        bot = OpenAICompatibleBot({"api_key": "test-key", "model": "test-model"}, Mock())
                     generation = bot._stream_response_text([{"role": "user", "content": "hi"}])
                     self.assertEqual(await anext(generation), "Hello")
                     if abort:
@@ -173,7 +173,7 @@ class OpenAICompatibilityTests(unittest.IsolatedAsyncioTestCase):
             http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(fail)),
         ) as client:
             with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI", return_value=client):
-                bot = OpenAICompatibleBot({"api_key": "test-key", "model": "test-model"})
+                bot = OpenAICompatibleBot({"api_key": "test-key", "model": "test-model"}, Mock())
             with self.assertRaises(APIConnectionError):
                 _ = [part async for part in bot._stream_response_text([{"role": "user", "content": "hi"}])]
 

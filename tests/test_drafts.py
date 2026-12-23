@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, patch
 from telegram.error import BadRequest, ChatMigrated, Forbidden, InvalidToken, NetworkError, RetryAfter
 
 from fake_telegram import flood
-from whaleyeah.tg import delivery, drafts
-from whaleyeah.tg.delivery import ReplyUndeliverable, pause_chat, retry_on_flood
+from whaleyeah.tg import drafts
+from whaleyeah.tg.delivery import Delivery, ReplyUndeliverable
 from whaleyeah.tg.drafts import RichDraftStream
 
 
@@ -38,12 +38,11 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             return await self.typing()
 
         self.record_typing = record_typing
-        self.bot = SimpleNamespace()
+        self.delivery = Delivery(SimpleNamespace())
         for patcher in [
             patch("whaleyeah.tg.drafts.send_rich_message_draft", record_draft),
             patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(delivery.chat_gates, clear=True),
         ]:
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -57,7 +56,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreaterEqual(later - earlier, interval * 0.95)
 
     async def test_text_is_coalesced_until_the_interval_and_then_flushed(self):
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2, interval=0.2) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, interval=0.2) as stream:
             stream.update("a")
             await asyncio.sleep(0.05)
             stream.update("ab")
@@ -81,7 +80,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             return due_action(stream, now)
 
         with patch.object(RichDraftStream, "_due_action", count_due):
-            async with RichDraftStream(self.bot, chat_id=1, draft_id=2, interval=0.05) as stream:
+            async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, interval=0.05) as stream:
                 stream.append("Hello")
                 await asyncio.sleep(0.01)
                 for _ in range(1000):
@@ -98,7 +97,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_full_preview_ignores_further_chunks(self):
         with patch("whaleyeah.tg.drafts.RICH_MESSAGE_MAX_LENGTH", 10):
-            async with RichDraftStream(self.bot, chat_id=1, draft_id=2, interval=0.01) as stream:
+            async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, interval=0.01) as stream:
                 stream.append("x" * 12)
                 await asyncio.sleep(0.03)
                 for _ in range(100):
@@ -112,7 +111,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_typing_and_drafts_share_the_interval(self):
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.1,
+            self.delivery, chat_id=1, draft_id=2, interval=0.1,
             send_typing=self.record_typing, typing_interval=0.05,
         ) as stream:
             await asyncio.sleep(0.02)
@@ -126,7 +125,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_typing_is_skipped_while_drafts_are_changing(self):
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.02,
+            self.delivery, chat_id=1, draft_id=2, interval=0.02,
             send_typing=self.record_typing, typing_interval=0.1,
         ) as stream:
             for index in range(8):
@@ -139,7 +138,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_flood_control_pauses_drafts_and_typing_and_keeps_the_latest_text(self):
         self.send.side_effect = [flood(0.3), True]
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.05,
+            self.delivery, chat_id=1, draft_id=2, interval=0.05,
             send_typing=self.record_typing, typing_interval=0.05,
         ) as stream:
             self.typing.assert_awaited_once()  # Sent on entering.
@@ -158,7 +157,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_unsupported_chat_stops_drafts_but_keeps_typing(self):
         self.send.side_effect = RuntimeError("Textdraft_peer_invalid")
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.01,
+            self.delivery, chat_id=1, draft_id=2, interval=0.01,
             send_typing=self.record_typing, typing_interval=0.05,
         ) as stream:
             stream.update("a")
@@ -171,7 +170,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_close_neither_flushes_nor_clears_the_draft(self):
         # The final message removes the draft on the client; an empty draft could
         # instead erase another answer's preview in the same chat.
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2, interval=0.1) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, interval=0.1) as stream:
             stream.update("a")
             await asyncio.sleep(0.02)
             stream.update("ab")
@@ -180,8 +179,8 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_streams_in_one_chat_share_the_call_gap_and_flood_pause(self):
         with patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.1):
-            streams = [RichDraftStream(self.bot, chat_id=1, draft_id=index, interval=0.01) for index in (1, 2, 3)]
-            elsewhere = RichDraftStream(self.bot, chat_id=9, draft_id=1, interval=0.01)
+            streams = [RichDraftStream(self.delivery, chat_id=1, draft_id=index, interval=0.01) for index in (1, 2, 3)]
+            elsewhere = RichDraftStream(self.delivery, chat_id=9, draft_id=1, interval=0.01)
             for index, stream in enumerate([*streams, elsewhere]):
                 await stream.__aenter__()
                 stream.update(f"text {index}")
@@ -195,7 +194,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             for earlier, later in zip(chat_times, chat_times[1:]):
                 self.assertGreaterEqual(later - earlier, 0.095)
 
-            streams[0].pause(flood(0.3))
+            self.delivery.pause(1, flood(0.3))
             for index, stream in enumerate(streams):
                 stream.update(f"more {index}")
             await asyncio.sleep(0.2)
@@ -208,7 +207,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejected_draft_waits_for_new_text_and_keeps_typing(self):
         self.send.side_effect = [RuntimeError("Can't parse entities"), True]
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.02,
+            self.delivery, chat_id=1, draft_id=2, interval=0.02,
             send_typing=self.record_typing, typing_interval=0.05,
         ) as stream:
             stream.update("**bad")
@@ -222,7 +221,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_typing_stays_alive_while_changing_drafts_keep_failing(self):
         self.send.side_effect = RuntimeError("Can't parse entities")
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.02,
+            self.delivery, chat_id=1, draft_id=2, interval=0.02,
             send_typing=self.record_typing, typing_interval=0.1,
         ) as stream:
             for index in range(14):
@@ -237,7 +236,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         # interval; typing then must not take every turn after a failure.
         self.send.side_effect = [RuntimeError("Can't parse entities"), True, True, True, True]
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.03,
+            self.delivery, chat_id=1, draft_id=2, interval=0.03,
             send_typing=self.record_typing, typing_interval=0.01,
         ) as stream:
             for index in range(12):
@@ -250,20 +249,20 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_idle_chat_gates_are_forgotten(self):
         with patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.05):
-            async with RichDraftStream(self.bot, chat_id=1, draft_id=2) as stream:
+            async with RichDraftStream(self.delivery, chat_id=1, draft_id=2) as stream:
                 stream.update("a")
                 await asyncio.sleep(0.01)
-            await retry_on_flood(AsyncMock(), chat_id=2)
-            self.assertIn(1, delivery.chat_gates)
+            await self.delivery.send(2, AsyncMock())
+            self.assertIn(1, self.delivery._gates)
             await asyncio.sleep(0.06)
             # Any new chat sweeps idle ones, streamed or not.
-            await retry_on_flood(AsyncMock(), chat_id=3)
-            self.assertEqual(list(delivery.chat_gates), [3])
+            await self.delivery.send(3, AsyncMock())
+            self.assertEqual(list(self.delivery._gates), [3])
 
     async def test_final_reply_flood_pauses_drafts_in_the_chat(self):
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2, interval=0.01) as other:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, interval=0.01) as other:
             send = AsyncMock(side_effect=[flood(0.3), "sent"])
-            reply = asyncio.create_task(retry_on_flood(send, chat_id=1))
+            reply = asyncio.create_task(self.delivery.send(1, send))
             await asyncio.sleep(0.05)
             other.update("other")
             await asyncio.sleep(0.1)
@@ -274,7 +273,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_more_streams_than_fit_take_turns_in_one_chat(self):
         with patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.03):
-            streams = [RichDraftStream(self.bot, chat_id=1, draft_id=index, interval=0.05) for index in range(5)]
+            streams = [RichDraftStream(self.delivery, chat_id=1, draft_id=index, interval=0.05) for index in range(5)]
             for stream in streams:
                 await stream.__aenter__()
             for step in range(60):
@@ -292,30 +291,30 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assert_calls_apart(0.03)
 
     async def test_close_does_not_wait_for_the_chat_turn_or_a_pause(self):
-        streams = [RichDraftStream(self.bot, chat_id=1, draft_id=index, interval=0.01) for index in (1, 2)]
+        streams = [RichDraftStream(self.delivery, chat_id=1, draft_id=index, interval=0.01) for index in (1, 2)]
         for stream in streams:
             await stream.__aenter__()
-        streams[0].pause(flood(10))
+        self.delivery.pause(1, flood(10))
         for stream in streams:
             stream.update("text")
         await asyncio.sleep(0.05)
         for stream in streams:
             await asyncio.wait_for(stream.aclose(), 0.5)
         self.assertEqual(self.sent(), [])
-        self.assertEqual(delivery.chat_gates[1].queued, 0)
+        self.assertEqual(self.delivery.gate(1).queued, 0)
 
     async def test_queued_reply_gives_up_as_soon_as_a_long_pause_starts(self):
         loop = asyncio.get_running_loop()
-        stream = RichDraftStream(self.bot, chat_id=1, draft_id=1, interval=0.01)
+        stream = RichDraftStream(self.delivery, chat_id=1, draft_id=1, interval=0.01)
         await stream.__aenter__()
-        stream.pause(flood(0.3))
+        self.delivery.pause(1, flood(0.3))
         stream.update("text")
         await asyncio.sleep(0.02)  # The stream now holds the chat's turn through the pause.
         send = AsyncMock(return_value="sent")
-        reply = asyncio.create_task(retry_on_flood(send, chat_id=1))
+        reply = asyncio.create_task(self.delivery.send(1, send))
         await asyncio.sleep(0.02)
         self.assertFalse(reply.done())
-        stream.pause(flood(120))
+        self.delivery.pause(1, flood(120))
         started = loop.time()
         with self.assertRaises(RetryAfter):
             await reply
@@ -325,7 +324,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent(), [])
 
     async def test_guard_returns_the_work_result_or_its_error(self):
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2) as stream:
             self.assertEqual(await stream.guard(asyncio.sleep(0.01, "done")), "done")
             with self.assertRaisesRegex(RuntimeError, "model failed"):
                 await stream.guard(AsyncMock(side_effect=RuntimeError("model failed"))())
@@ -340,22 +339,22 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
                 cancelled.set()
                 raise
 
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2) as stream:
             work = asyncio.create_task(stream.guard(generate()))
             await asyncio.sleep(0.02)
-            pause_chat(1, flood(30))
+            self.delivery.pause(1, flood(30))
             await asyncio.sleep(0.02)
             self.assertFalse(work.done())  # A pause the reply can wait out.
-            pause_chat(1, flood(120))
+            self.delivery.pause(1, flood(120))
             with self.assertRaises(ReplyUndeliverable):
                 await asyncio.wait_for(work, 0.5)
         self.assertTrue(cancelled.is_set())
-        self.assertNotIn(stream, delivery.chat_gates[1].streams)
+        self.assertNotIn(stream, self.delivery.gate(1).streams)
 
     async def test_guard_does_not_start_work_in_a_chat_paused_too_long(self):
-        pause_chat(1, flood(120))
+        self.delivery.pause(1, flood(120))
         started = AsyncMock()
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2) as stream:
             with self.assertRaises(ReplyUndeliverable):
                 await stream.guard(started())
         started.assert_not_awaited()
@@ -363,7 +362,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_blocked_bot_stops_the_stream_and_its_work(self):
         self.typing.side_effect = Forbidden("Forbidden: bot was blocked by the user")
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.01,
+            self.delivery, chat_id=1, draft_id=2, interval=0.01,
             send_typing=self.record_typing, typing_interval=0.01,
         ) as stream:
             with self.assertRaisesRegex(ReplyUndeliverable, "blocked"):
@@ -379,7 +378,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             raise Forbidden("Forbidden: bot was blocked by the user")
 
         self.send.side_effect = blocked_later
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2, interval=0.01) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, interval=0.01) as stream:
             stream.update("text")
             await asyncio.sleep(0.01)  # The draft call is in flight.
             self.assertEqual(await stream.guard(asyncio.sleep(0, "done")), "done")
@@ -387,13 +386,13 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(stream.undeliverable)
 
     async def test_first_typing_action_is_sent_before_work_starts(self):
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2, send_typing=self.record_typing) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, send_typing=self.record_typing) as stream:
             self.typing.assert_awaited_once()
         self.typing.reset_mock()
 
         self.typing.side_effect = Forbidden("Forbidden: bot was blocked by the user")
         started = AsyncMock()
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2, send_typing=self.record_typing) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, send_typing=self.record_typing) as stream:
             with self.assertRaises(ReplyUndeliverable):
                 await stream.guard(started())
         started.assert_not_awaited()
@@ -405,11 +404,11 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.3)
 
         with patch("whaleyeah.tg.drafts.FLOOD_MAX_DELAY", 0.05), patch("whaleyeah.tg.delivery.FLOOD_MAX_DELAY", 0.05):
-            ahead = asyncio.create_task(retry_on_flood(slow, chat_id=1))
+            ahead = asyncio.create_task(self.delivery.send(1, slow))
             await asyncio.sleep(0)
             started = loop.time()
             work = AsyncMock()
-            async with RichDraftStream(self.bot, chat_id=1, draft_id=2, send_typing=self.record_typing) as stream:
+            async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, send_typing=self.record_typing) as stream:
                 self.assertLess(loop.time() - started, 0.15)
                 with self.assertRaises(ReplyUndeliverable):
                     await stream.guard(work())
@@ -418,31 +417,31 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
             # Pauses that each fit the limit but add up past it count together.
             await ahead
-            pause_chat(1, flood(0.04))
-            loop.call_later(0.03, pause_chat, 1, flood(0.04))
-            async with RichDraftStream(self.bot, chat_id=1, draft_id=3, send_typing=self.record_typing) as stream:
+            self.delivery.pause(1, flood(0.04))
+            loop.call_later(0.03, self.delivery.pause, 1, flood(0.04))
+            async with RichDraftStream(self.delivery, chat_id=1, draft_id=3, send_typing=self.record_typing) as stream:
                 self.assertTrue(stream.undeliverable)
             self.typing.assert_not_awaited()
 
             # A pause ending just in time, but a stalled event loop resuming too late.
-            delivery.chat_gates.clear()
-            pause_chat(1, flood(0.04))
+            self.delivery = Delivery(SimpleNamespace())
+            self.delivery.pause(1, flood(0.04))
             loop.call_later(0.035, time.sleep, 0.05)
-            async with RichDraftStream(self.bot, chat_id=1, draft_id=4, send_typing=self.record_typing) as stream:
+            async with RichDraftStream(self.delivery, chat_id=1, draft_id=4, send_typing=self.record_typing) as stream:
                 self.assertTrue(stream.undeliverable)
             self.typing.assert_not_awaited()
 
             # The same limit holds for a stream that is already open.
-            delivery.chat_gates.clear()
-            async with RichDraftStream(self.bot, chat_id=1, draft_id=5) as stream:
-                pause_chat(1, flood(0.04))
+            self.delivery = Delivery(SimpleNamespace())
+            async with RichDraftStream(self.delivery, chat_id=1, draft_id=5) as stream:
+                self.delivery.pause(1, flood(0.04))
                 self.assertFalse(stream.undeliverable)
-                pause_chat(1, flood(0.1))
+                self.delivery.pause(1, flood(0.1))
                 self.assertTrue(stream.undeliverable)
 
     async def test_group_streams_send_typing_but_no_drafts(self):
         async with RichDraftStream(
-            self.bot, chat_id=-1001234567890, draft_id=2, interval=0.01,
+            self.delivery, chat_id=-1001234567890, draft_id=2, interval=0.01,
             send_typing=self.record_typing, typing_interval=0.02,
         ) as stream:
             for index in range(5):
@@ -453,25 +452,24 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_block_found_by_any_call_stops_every_answer_in_the_chat(self):
         self.typing.side_effect = Forbidden("Forbidden: bot was kicked from the group chat")
-        other = RichDraftStream(self.bot, chat_id=1, draft_id=1)
-        elsewhere = RichDraftStream(self.bot, chat_id=2, draft_id=1)
+        other = RichDraftStream(self.delivery, chat_id=1, draft_id=1)
+        elsewhere = RichDraftStream(self.delivery, chat_id=2, draft_id=1)
         async with other, elsewhere:
             other_work = asyncio.create_task(other.guard(asyncio.sleep(10)))
             elsewhere_work = asyncio.create_task(elsewhere.guard(asyncio.sleep(0.2, "ok")))
-            async with RichDraftStream(self.bot, chat_id=1, draft_id=2, send_typing=self.record_typing):
+            async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, send_typing=self.record_typing):
                 with self.assertRaises(ReplyUndeliverable):
                     await asyncio.wait_for(other_work, 0.5)
             self.assertEqual(await elsewhere_work, "ok")
 
         # A final reply that finds it out stops the others too, without a fallback.
-        delivery.chat_gates.clear()
+        self.delivery = Delivery(SimpleNamespace())
         fallback = AsyncMock()
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=1) as other:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=1) as other:
             other_work = asyncio.create_task(other.guard(asyncio.sleep(10)))
             with self.assertRaises(Forbidden):
-                await retry_on_flood(
-                    AsyncMock(side_effect=Forbidden("Forbidden: bot was blocked by the user")),
-                    fallback=fallback, chat_id=1,
+                await self.delivery.send(
+                    1, AsyncMock(side_effect=Forbidden("Forbidden: bot was blocked by the user")), fallback=fallback,
                 )
             with self.assertRaises(ReplyUndeliverable):
                 await asyncio.wait_for(other_work, 0.5)
@@ -483,22 +481,22 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             (InvalidToken("Unauthorized"), False),
             (BadRequest("Chat not found"), False),
         ]:
-            delivery.chat_gates.clear()
+            self.delivery = Delivery(SimpleNamespace())
             self.typing.reset_mock()
             self.typing.side_effect = error
-            other = RichDraftStream(self.bot, chat_id=1, draft_id=1)
+            other = RichDraftStream(self.delivery, chat_id=1, draft_id=1)
             async with other, RichDraftStream(
-                self.bot, chat_id=1, draft_id=2, send_typing=self.record_typing, typing_interval=0.01,
+                self.delivery, chat_id=1, draft_id=2, send_typing=self.record_typing, typing_interval=0.01,
             ) as stream:
                 with self.assertRaises(ReplyUndeliverable):
                     await asyncio.wait_for(stream.guard(asyncio.sleep(10)), 0.5)
                 self.assertEqual(other.undeliverable, chat_wide)
             self.assertEqual(self.typing.await_count, 1)
 
-        delivery.chat_gates.clear()
+        self.delivery = Delivery(SimpleNamespace())
         self.typing.side_effect = NetworkError("connection reset")
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, send_typing=self.record_typing, typing_interval=0.01, interval=0.01,
+            self.delivery, chat_id=1, draft_id=2, send_typing=self.record_typing, typing_interval=0.01, interval=0.01,
         ) as stream:
             self.assertEqual(await stream.guard(asyncio.sleep(0.1, "done")), "done")
         self.assertFalse(stream.undeliverable)
@@ -508,7 +506,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         # PTB raises InvalidToken for "404 Not Found: method not found" as well.
         self.send.side_effect = InvalidToken("Not Found")
         async with RichDraftStream(
-            self.bot, chat_id=1, draft_id=2, interval=0.01,
+            self.delivery, chat_id=1, draft_id=2, interval=0.01,
             send_typing=self.record_typing, typing_interval=0.02,
         ) as stream:
             for index in range(5):
@@ -521,7 +519,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
         plain = AsyncMock(return_value="plain")
         rich = AsyncMock(side_effect=InvalidToken("Not Found"))
-        self.assertEqual(await retry_on_flood(rich, fallback=plain, chat_id=1), "plain")
+        self.assertEqual(await self.delivery.send(1, rich, fallback=plain), "plain")
 
     async def test_cancelled_guard_waits_for_the_work_to_clean_up(self):
         cleaned_up = asyncio.Event()
@@ -533,7 +531,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.02)  # e.g. closing the HTTP stream
                 cleaned_up.set()
 
-        async with RichDraftStream(self.bot, chat_id=1, draft_id=2) as stream:
+        async with RichDraftStream(self.delivery, chat_id=1, draft_id=2) as stream:
             work = asyncio.create_task(stream.guard(generate()))
             await asyncio.sleep(0.01)
             work.cancel()
@@ -543,7 +541,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_default_intervals_follow_the_module_constants(self):
         with patch("whaleyeah.tg.drafts.RICH_DRAFT_INTERVAL", 0.3):
-            stream = RichDraftStream(self.bot, chat_id=1, draft_id=2)
+            stream = RichDraftStream(self.delivery, chat_id=1, draft_id=2)
         self.assertEqual(stream._interval, 0.3)
         self.assertEqual(stream._typing_interval, drafts.CHAT_ACTION_INTERVAL)
 

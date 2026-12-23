@@ -13,9 +13,11 @@ from google import genai
 from google.genai import interactions, types
 from telegram.error import Forbidden, RetryAfter, TimedOut
 from telegram.warnings import PTBDeprecationWarning
+from whaleyeah.feature import Services
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.gemini.interactions import InteractionStream
-from whaleyeah.tg import delivery, drafts
+from whaleyeah.tg import drafts
+from whaleyeah.tg.delivery import Delivery
 from whaleyeah.tg.media import (
     AttachmentDownloadError,
     AttachmentTooLargeError,
@@ -216,6 +218,10 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             ] + [b"event: done\ndata: [DONE]\n\n"]
             return httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Events(chunks))
 
+        self.telegram = SimpleNamespace(
+            name="@whale", token="123456:secret",
+            get_chat_administrators=AsyncMock(return_value=(SimpleNamespace(user=SimpleNamespace(id=42)),)),
+        )
         make_client = genai.Client
 
         def client_with_transport(**kwargs):
@@ -225,12 +231,8 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
         with patch("whaleyeah.plugins.gemini.gemini_bot.genai.Client", side_effect=client_with_transport):
             self.bot = GeminiBot({
                 "api_key": "test-key", "memory_size": 2, "tools": ["google_search"], "whitelist_chat": [-101],
-            })
+            }, Services(bot=self.telegram, delivery=Delivery(self.telegram)))
         self.client = self.bot.client
-        self.telegram = SimpleNamespace(
-            name="@whale", token="123456:secret",
-            get_chat_administrators=AsyncMock(return_value=(SimpleNamespace(user=SimpleNamespace(id=42)),)),
-        )
         self.context = SimpleNamespace(bot=self.telegram, job_queue=Mock())
         self.rich_reply = self.message("Hello", id=100)
         self.reply = AsyncMock(return_value=self.rich_reply)
@@ -261,7 +263,6 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             patch("whaleyeah.tg.drafts.RICH_DRAFT_INTERVAL", 0.01),
             patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(delivery.chat_gates, clear=True),
             patch.object(drafts.RichDraftStream, "update", record_update),
         ]:
             patcher.start()
@@ -364,7 +365,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
                 "generation_config": {"thinking_level": "high"},
                 "tools": ["google_search", "tool_code_execution"],
                 "whitelist_chat": [-101],
-            })
+            }, Services(bot=self.telegram, delivery=Delivery(self.telegram)))
 
         await self.call()
         await self.call(self.message("/gemini follow up", reply=self.rich_reply))
@@ -593,7 +594,9 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_model_override_and_legacy_tool_names(self):
         with patch("whaleyeah.plugins.gemini.gemini_bot.genai.Client", return_value=self.client):
-            bot = GeminiBot({"model": "custom-model", "tools": [" Tool_Code_Execution ", "URL_CONTEXT", "google_maps"]})
+            bot = GeminiBot(
+                {"model": "custom-model", "tools": [" Tool_Code_Execution ", "URL_CONTEXT", "google_maps"]}, Mock(),
+            )
         self.assertEqual(bot.model, "custom-model")
         self.assertEqual(bot.tools, [{"type": name} for name in ["code_execution", "url_context", "google_maps"]])
         self.assertEqual(bot.memory, {})

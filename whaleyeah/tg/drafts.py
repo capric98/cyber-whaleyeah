@@ -4,17 +4,9 @@ import logging
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
-from telegram import Bot
 from telegram.error import BadRequest, InvalidToken, RetryAfter
 
-from whaleyeah.tg.delivery import (
-    FLOOD_MAX_DELAY,
-    UNREACHABLE_ERRORS,
-    ReplyUndeliverable,
-    chat_gate,
-    chat_gates,
-    pause_chat,
-)
+from whaleyeah.tg.delivery import FLOOD_MAX_DELAY, UNREACHABLE_ERRORS, Delivery, ReplyUndeliverable
 from whaleyeah.tg.rich_text import RICH_MESSAGE_MAX_LENGTH, send_rich_message_draft
 
 
@@ -29,8 +21,7 @@ logger = logging.getLogger(__name__)
 # (at most 38 in any 30 s and 7 in any 5 s), and flood control pauses the whole
 # chat. These gaps allow up to three concurrent answers to update every 2.5 s;
 # more, or a final message in between, make them wait for their turn.
-# These limits cover the calls made through this module, i.e. the AI answers;
-# other senders are not counted.
+# These limits cover the calls made through this module. Others are not counted.
 RICH_DRAFT_INTERVAL = 2.5
 CHAT_ACTION_INTERVAL = 4.5
 _CHAT_CALL_GAP = 0.8
@@ -60,7 +51,7 @@ class RichDraftStream:
 
     def __init__(
         self,
-        bot: Bot,
+        delivery: Delivery,
         *,
         chat_id: int,
         draft_id: int,
@@ -69,7 +60,7 @@ class RichDraftStream:
         interval: float | None = None,
         typing_interval: float | None = None,
     ) -> None:
-        self._bot = bot
+        self._delivery = delivery
         self._chat_id = chat_id
         self._draft_id = draft_id
         self._message_thread_id = message_thread_id
@@ -101,7 +92,7 @@ class RichDraftStream:
         self._abort_reason = ""
 
     async def __aenter__(self) -> RichDraftStream:
-        gate = chat_gate(self._chat_id)
+        gate = self._delivery.gate(self._chat_id)
         gate.streams.add(self)
         now = asyncio.get_running_loop().time()
         try:
@@ -183,12 +174,7 @@ class RichDraftStream:
                 raise
         finally:
             # Only now: the call in flight may still find the chat unreachable.
-            if (gate := chat_gates.get(self._chat_id)) is not None:
-                gate.streams.discard(self)
-
-    def pause(self, error: RetryAfter) -> None:
-        """Pause every call to this chat for Telegram's retry time."""
-        pause_chat(self._chat_id, error)
+            self._delivery.gate(self._chat_id).streams.discard(self)
 
     def abort(self, reason: str) -> None:
         """Stop the stream, and the work in ``guard()``: its answer cannot be delivered."""
@@ -262,7 +248,7 @@ class RichDraftStream:
         Past ``deadline``, including queueing, gives up with ``RetryAfter``.
         """
         loop = asyncio.get_running_loop()
-        gate = chat_gate(self._chat_id)
+        gate = self._delivery.gate(self._chat_id)
         async with gate.turn(deadline):
             while not self._closing and (slot := max(gate.next_call, gate.paused_until)) > loop.time():
                 if deadline is not None and slot > deadline:
@@ -308,7 +294,7 @@ class RichDraftStream:
 
     async def _send_draft(self, markdown: str) -> None:
         await send_rich_message_draft(
-            self._bot,
+            self._delivery.bot,
             chat_id=self._chat_id,
             draft_id=self._draft_id,
             markdown=markdown,
@@ -321,10 +307,10 @@ class RichDraftStream:
         try:
             await self._send_draft(markdown)
         except RetryAfter as e:
-            self.pause(e)
+            self._delivery.pause(self._chat_id, e)
         except UNREACHABLE_ERRORS as e:
             self.abort(f"{e}")
-            chat_gate(self._chat_id).mark_unreachable(e)
+            self._delivery.gate(self._chat_id).mark_unreachable(e)
         except InvalidToken as e:
             # The Bot API server does not offer drafts.
             self._draft_failed = True
@@ -351,10 +337,10 @@ class RichDraftStream:
         try:
             await self._send_typing()
         except RetryAfter as e:
-            self.pause(e)
+            self._delivery.pause(self._chat_id, e)
         except UNREACHABLE_ERRORS as e:
             self.abort(f"{e}")
-            chat_gate(self._chat_id).mark_unreachable(e)
+            self._delivery.gate(self._chat_id).mark_unreachable(e)
         except (BadRequest, InvalidToken) as e:
             # e.g. chat or topic not found, or the bot token revoked (sendChatAction
             # always exists): the reply would fail too.

@@ -11,6 +11,8 @@ from telegramify_markdown import markdownify
 from .config import Redactor, Settings, WebhookSettings, load_settings, set_up_log
 from .iwaku import iwaku_history_handler, iwaku_inline_handler, iwaku_locate_handler, iwaku_plugins_copy
 from .database import init_database, init_database_indexes
+from .feature import Services
+from .tg.delivery import Delivery
 
 
 plugins_dict = {}
@@ -53,6 +55,8 @@ def serve_config(config: PathLike) -> None:
         build()
     )
 
+    services = Services(bot=app.bot, delivery=Delivery(app.bot))
+
     app.add_handler(CommandHandler("start", hello_world))
     app.add_handler(CommandHandler("help", _helper))
 
@@ -67,7 +71,7 @@ def serve_config(config: PathLike) -> None:
 
             logger.info(f"Dynamically load plugin => {pname}...")
             plugin  = import_module(f"{__package__}.plugins.{pname}")
-            handler = getattr(plugin, "get_handler")(pconf)
+            handler = getattr(plugin, "get_handler")(pconf, services)
 
             # logger.info(f"Added handler '{handler}'.")
             app.add_handler(handler)

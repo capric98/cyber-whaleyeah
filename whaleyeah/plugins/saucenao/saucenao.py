@@ -17,7 +17,7 @@ _MAX_REPLY_ = 3
 
 
 
-def get_handler(config: dict) -> CommandHandler:
+def get_handler(config: dict, _services: object) -> CommandHandler:
     global sauce
     sauce = SauceNao(config["api_key"])
 

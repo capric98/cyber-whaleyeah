@@ -52,7 +52,7 @@ class SauceNaoTests(unittest.IsolatedAsyncioTestCase):
         for message in [update.message, picture, *picture.photo, picture.document]:
             if message:
                 message.set_bot(self.bot)
-        await saucenao.get_handler({"api_key": "sauce-key"}).callback(update, None)
+        await saucenao.get_handler({"api_key": "sauce-key"}, None).callback(update, None)
         self.assertEqual(len(self.requests), 1)
         return self.requests[0]
 

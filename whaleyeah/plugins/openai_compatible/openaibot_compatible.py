@@ -15,16 +15,10 @@ from telegram import Message, Update
 from telegram.ext import CommandHandler, ContextTypes
 
 from whaleyeah.config import remove_credentials
+from whaleyeah.feature import Services
 from whaleyeah.plugins.usage_hint import reply_usage_hint
 from whaleyeah.tg.access import AdminWhitelist
-from whaleyeah.tg.delivery import (
-    GIVE_UP_ERRORS,
-    ReplyUndeliverable,
-    check_flood_control,
-    reply_blocked_by_flood_control,
-    reply_text_in_turn,
-    retry_on_flood,
-)
+from whaleyeah.tg.delivery import GIVE_UP_ERRORS, ReplyUndeliverable
 from whaleyeah.tg.drafts import RichDraftStream
 from whaleyeah.tg.media import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.tg.rich_text import RICH_MESSAGE_MAX_LENGTH, reply_rich_message
@@ -129,7 +123,8 @@ def _guess_api_type(config: dict[str, Any]) -> MessageFormat:
 
 
 class OpenAICompatibleBot:
-    def __init__(self, config: dict[str, Any]) -> None:
+    def __init__(self, config: dict[str, Any], services: Services) -> None:
+        self.delivery = services.delivery
         self.api_key = config["api_key"]
         self.model = config["model"]
         self.command = config.get("command", "openai")
@@ -185,7 +180,7 @@ class OpenAICompatibleBot:
 
         if has_image:
             if not self.enable_vision:
-                await reply_text_in_turn(reply_target_for_errors, "当前模型未启用图片输入，请改用文字提问。")
+                await self.delivery.reply_text(reply_target_for_errors, "当前模型未启用图片输入，请改用文字提问。")
                 return None
 
         # Determine allowed media types based on model support
@@ -202,19 +197,19 @@ class OpenAICompatibleBot:
                 command=command,
             )
         except AttachmentTooLargeError as e:
-            await reply_text_in_turn(reply_target_for_errors, str(e))
+            await self.delivery.reply_text(reply_target_for_errors, str(e))
             return None
         except AttachmentDownloadError as e:
             error_str = remove_credentials(f"failed to get attachment file: {e}", message.get_bot().token.split(":"))
             logger.warning(error_str)
-            await reply_text_in_turn(reply_target_for_errors, error_str)
+            await self.delivery.reply_text(reply_target_for_errors, error_str)
             return None
 
         # Check that we only extract images for document attachments
         if extracted.attachments:
             for att in extracted.attachments:
                 if att.type == "document" and not att.mime_type.startswith("image/"):
-                    await reply_text_in_turn(reply_target_for_errors, "尚不支持图片以外的文件哦😭")
+                    await self.delivery.reply_text(reply_target_for_errors, "尚不支持图片以外的文件哦😭")
                     return None
 
         # Build message dictionary based on api_type
@@ -318,7 +313,7 @@ class OpenAICompatibleBot:
             return
 
         if update.edited_message:
-            await reply_text_in_turn(msg, "暂不支持更新对话内容！请重新发送更新后的对话内容。")
+            await self.delivery.reply_text(msg, "暂不支持更新对话内容！请重新发送更新后的对话内容。")
             return
 
         command = _command_from_message(msg)
@@ -334,11 +329,11 @@ class OpenAICompatibleBot:
         source = msg.caption or msg.text
         effective_text = _strip_command_text(source, command, msg.get_bot().name) if source else ""
         if not effective_text:
-            await reply_usage_hint(reply_target, command, context, mention_bot=bool(msg.caption))
+            await reply_usage_hint(self.delivery, reply_target, command, context, mention_bot=bool(msg.caption))
             return
 
         # Its reply would be given up; skip downloads and generation.
-        if reply_blocked_by_flood_control(reply_target.chat_id):
+        if not self.delivery.can_answer(reply_target.chat_id):
             return
 
         memory_id = ""
@@ -360,7 +355,7 @@ class OpenAICompatibleBot:
         request_messages, memory_messages = self._request_messages(api_message, api_message, memory_id, fallback_history)
 
         drafts = RichDraftStream(
-            bot,
+            self.delivery,
             chat_id=reply_target.chat_id,
             draft_id=update.update_id,
             message_thread_id=getattr(reply_target, "message_thread_id", None),
@@ -400,16 +395,16 @@ class OpenAICompatibleBot:
 
         try:
             if len(resp_text) > RICH_MESSAGE_MAX_LENGTH:
-                check_flood_control(reply_target.chat_id)
+                self.delivery.check_pause(reply_target.chat_id)
                 pb_url = await xgg_pb_link(resp_text, effective_text)
                 logger.info("too long rich response, uploaded to pastebin")
-                sent_msg = await retry_on_flood(lambda: reply_target.reply_text(pb_url), chat_id=reply_target.chat_id)
+                sent_msg = await self.delivery.send(reply_target.chat_id, lambda: reply_target.reply_text(pb_url))
             else:
                 # Plain text keeps the rich reply's turn, so replies stay in order.
-                sent_msg = await retry_on_flood(
+                sent_msg = await self.delivery.send(
+                    reply_target.chat_id,
                     lambda: reply_rich_message(reply_target, markdown=resp_text),
                     fallback=lambda: reply_target.reply_text(resp_text),
-                    chat_id=reply_target.chat_id,
                 )
 
             if sent_msg:
@@ -420,13 +415,13 @@ class OpenAICompatibleBot:
         except Exception as e:
             error_str = remove_credentials(f"{e}", bot.token.split(":"))
             logger.error(error_str)
-            await reply_text_in_turn(reply_target, error_str)
+            await self.delivery.reply_text(reply_target, error_str)
 
     def get_callback(self) -> CommandHandler:
         return CommandHandler(command=self.command, callback=self.callback)
 
 
-def get_handler(config: dict) -> CommandHandler:
-    bot = OpenAICompatibleBot(config)
+def get_handler(config: dict, services: Services) -> CommandHandler:
+    bot = OpenAICompatibleBot(config, services)
     _oai_bots[bot.command] = bot
     return bot.get_callback()

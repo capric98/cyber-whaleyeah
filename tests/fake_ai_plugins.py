@@ -8,9 +8,10 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 
 from fake_telegram import TOKEN
+from whaleyeah.feature import Services
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
-from whaleyeah.tg import delivery
+from whaleyeah.tg.delivery import Delivery
 
 
 FILE_URL = f"https://api.telegram.org/file/bot{TOKEN}/photos/file_1.jpg"
@@ -45,7 +46,6 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
             patch("whaleyeah.tg.drafts.send_rich_message_draft", AsyncMock()),
             patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(delivery.chat_gates, clear=True),
             patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.reply_rich_message", self.reply_rich),
             patch("whaleyeah.plugins.gemini.gemini_bot.reply_rich_message", self.reply_rich),
         ]:
@@ -54,10 +54,15 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def ask(self, command, answer="Hello", *, photo=False, reply_text=None):
         """Send a command, which the model answers with a text or an exception, and return the plain replies."""
+        administrators = (SimpleNamespace(user=SimpleNamespace(id=42)),)
+        telegram = SimpleNamespace(
+            name="@whale", token=TOKEN, get_chat_administrators=AsyncMock(return_value=administrators),
+        )
+        services = Services(bot=telegram, delivery=Delivery(telegram))
         config = {"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]}
         if command == "openai":
             with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):
-                bot = OpenAICompatibleBot(config)
+                bot = OpenAICompatibleBot(config, services)
 
             async def stream(messages):
                 if isinstance(answer, Exception):
@@ -67,15 +72,11 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
             bot._stream_response_text = stream
         else:
             with patch("whaleyeah.plugins.gemini.gemini_bot.genai.Client"):
-                bot = GeminiBot(config)
+                bot = GeminiBot(config, services)
             bot.client.aio.interactions.create = AsyncMock(side_effect=[
                 answer if isinstance(answer, Exception) else GeminiAnswer(answer),
             ])
 
-        administrators = (SimpleNamespace(user=SimpleNamespace(id=42)),)
-        telegram = SimpleNamespace(
-            name="@whale", token=TOKEN, get_chat_administrators=AsyncMock(return_value=administrators),
-        )
         picture = SimpleNamespace(
             width=10, file_size=10, get_file=AsyncMock(return_value=SimpleNamespace(file_path=FILE_URL)),
         )

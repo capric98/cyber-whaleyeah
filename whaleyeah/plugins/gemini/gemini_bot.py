@@ -10,17 +10,11 @@ from google.genai import types
 
 from humanfriendly import parse_size
 
+from whaleyeah.feature import Services
 from whaleyeah.plugins.openai_compatible import xgg_pb_link, remove_credentials
 from whaleyeah.plugins.usage_hint import reply_usage_hint
 from whaleyeah.tg.access import AdminWhitelist
-from whaleyeah.tg.delivery import (
-    GIVE_UP_ERRORS,
-    ReplyUndeliverable,
-    check_flood_control,
-    reply_blocked_by_flood_control,
-    reply_text_in_turn,
-    retry_on_flood,
-)
+from whaleyeah.tg.delivery import GIVE_UP_ERRORS, ReplyUndeliverable
 from whaleyeah.tg.drafts import RichDraftStream
 from whaleyeah.tg.media import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.tg.rich_text import RICH_MESSAGE_MAX_LENGTH, reply_rich_message
@@ -32,7 +26,8 @@ logger = logging.getLogger(__name__)
 
 
 class GeminiBot:
-    def __init__(self, config: dict) -> None:
+    def __init__(self, config: dict, services: Services) -> None:
+        self.delivery = services.delivery
         self.client  = genai.Client(
             api_key=config.get("api_key"),
             http_options=types.HttpOptions(api_version="v1beta"),
@@ -86,12 +81,12 @@ class GeminiBot:
                 command=command,
             )
         except AttachmentTooLargeError as e:
-            await reply_text_in_turn(reply_target_for_errors, str(e))
+            await self.delivery.reply_text(reply_target_for_errors, str(e))
             return None
         except AttachmentDownloadError as e:
             error_str = remove_credentials(f"failed to download attachment: {e}", message.get_bot().token.split(":"))
             logger.warning(error_str)
-            await reply_text_in_turn(reply_target_for_errors, error_str)
+            await self.delivery.reply_text(reply_target_for_errors, error_str)
             return None
 
         parts = []
@@ -122,7 +117,7 @@ class GeminiBot:
             if not msg: return
 
             if update.edited_message:
-                await reply_text_in_turn(msg, "暂不支持更新对话内容！请重新发送更新后的对话内容。")
+                await gemini.delivery.reply_text(msg, "暂不支持更新对话内容！请重新发送更新后的对话内容。")
                 return
 
             if msg.caption:
@@ -148,11 +143,11 @@ class GeminiBot:
                 effective_text = ""
 
             if not effective_text:
-                await reply_usage_hint(reply_target, command, context, mention_bot=True)
+                await reply_usage_hint(gemini.delivery, reply_target, command, context, mention_bot=True)
                 return
 
             # Its reply would be given up; skip downloads and generation.
-            if reply_blocked_by_flood_control(reply_target.chat_id):
+            if not gemini.delivery.can_answer(reply_target.chat_id):
                 return
 
             contents       = []
@@ -185,7 +180,7 @@ class GeminiBot:
                 model_steps = None
 
                 drafts = RichDraftStream(
-                    bot,
+                    gemini.delivery,
                     chat_id=reply_target.chat_id,
                     draft_id=update.update_id,
                     message_thread_id=getattr(reply_target, "message_thread_id", None),
@@ -230,16 +225,16 @@ class GeminiBot:
                     # Model may response an image only.
                     if resp_text:
                         if len(resp_text) > RICH_MESSAGE_MAX_LENGTH:
-                            check_flood_control(reply_target.chat_id)
+                            gemini.delivery.check_pause(reply_target.chat_id)
                             pb_url = await xgg_pb_link(text=resp_text, title=effective_text)
                             logger.info("too long rich response, uploaded to pastebin")
-                            msg = await retry_on_flood(lambda: reply_target.reply_text(pb_url), chat_id=reply_target.chat_id)
+                            msg = await gemini.delivery.send(reply_target.chat_id, lambda: reply_target.reply_text(pb_url))
                         else:
                             # Plain text keeps the rich reply's turn, so replies stay in order.
-                            msg = await retry_on_flood(
+                            msg = await gemini.delivery.send(
+                                reply_target.chat_id,
                                 lambda: reply_rich_message(reply_target, markdown=resp_text),
                                 fallback=lambda: reply_target.reply_text(resp_text),
-                                chat_id=reply_target.chat_id,
                             )
 
                     # Remember the conversation as soon as the text reply is visible, so
@@ -249,8 +244,8 @@ class GeminiBot:
 
                     # If there's an image, send it as well.
                     if resp_image:
-                        imsg = await retry_on_flood(
-                            lambda: reply_target.reply_photo(photo=resp_image), chat_id=reply_target.chat_id,
+                        imsg = await gemini.delivery.send(
+                            reply_target.chat_id, lambda: reply_target.reply_photo(photo=resp_image),
                         )
                         if not msg and model_steps is not None:
                             gemini.remember(f"msg {imsg.id} in chat {imsg.chat_id}", contents=[*contents, *model_steps])
@@ -261,7 +256,7 @@ class GeminiBot:
                 except Exception as e:
                     error_str = remove_credentials(f"{e}", update.get_bot().token.split(":"))
                     logger.error(error_str)
-                    await reply_text_in_turn(reply_target, error_str)
+                    await gemini.delivery.reply_text(reply_target, error_str)
 
 
 
@@ -271,6 +266,6 @@ class GeminiBot:
         )
 
 
-def get_handler(config: dict) -> CommandHandler:
-    gemini = GeminiBot(config)
+def get_handler(config: dict, services: Services) -> CommandHandler:
+    gemini = GeminiBot(config, services)
     return gemini.get_callback()
