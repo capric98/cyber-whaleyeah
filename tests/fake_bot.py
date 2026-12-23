@@ -31,6 +31,7 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         self.errors = []
         self.update_ids = itertools.count(1)
         self.addCleanup(lambda: self.assertNotRegex(self.log.getvalue(), r"\[(ERROR|CRITICAL)\]"))
+        self.addCleanup(lambda: self.assertEqual(self.errors, []))  # also those after the last update
 
         mongo = Mock()
         mongo.get_database("whaleyeah").get_collection = {"history": self.history, "tokens": Mock()}.__getitem__
@@ -81,7 +82,7 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def handled(self):
         """Wait until the bot has handled all updates."""
-        async with asyncio.timeout(10):
+        async with asyncio.timeout(60):  # The first one may load modules from a slow disk.
             while self.telegram.updates:
                 await asyncio.sleep(0)
             await self.application.update_queue.join()
