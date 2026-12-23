@@ -167,11 +167,12 @@ class _Sources:
     def _add_document(self, document: dict[str, Any]) -> str:
         try:
             seen = read_document(document, self._chats, self._commands)
+            chat = document["chat"]
             if seen is OLD_IMPORT:
-                chat = -(10**12) - document["chat"]
+                if chat not in self._chats:  # An export has the id without the -100 in front, unless somebody has added it.
+                    chat = -(10**12) - chat
                 self._add_old_import(chat, document["mid"])
             else:
-                chat = document["chat"]
                 self._known_bots.update(bots_in(json.loads(document["json"])))
             self._known_chats.add(chat)
             if isinstance(seen, Seen):

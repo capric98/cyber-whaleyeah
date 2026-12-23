@@ -246,6 +246,21 @@ class SourceTests(VerifyTestCase):
         self.assertTrue(await self.verify())
         self.assertNotRegex(self.output.getvalue(), "in no export|no message in an export")
 
+    async def test_old_imports_with_the_short_and_the_full_id_of_the_chat(self):
+        self.mongodb.insert(
+            recorded("hello", update_id=1, message_id=1), old_import(2, "short"), old_import(3, "full", chat_id=GROUP_ID),
+            old_import(-4, "early", chat_id=GROUP_ID), old_import(5, "exported", chat_id=GROUP_ID),
+        )
+        self.export(exported(1, "hello"), exported(5, "exported"))
+        await self.copy()
+        await self.import_export()
+        self.assertTrue(await self.verify())
+        self.assert_reported(
+            "2 documents of old imports have no message in an export, and stay behind: 2, 3",
+            "1 documents of old imports are from before the group became a supergroup, and stay behind. "
+            "The export may have them with other ids: -4",
+        )
+
     async def test_accounts_without_a_name(self):
         """PTB gives them None as a name. They must be stored, and the check has to know the names by itself."""
         accounts = [{"first_name": ""}, {"first_name": "", "last_name": "Li"}, {"first_name": "\0"}]
@@ -392,6 +407,7 @@ class SeveralChatsTests(VerifyTestCase):
         for name, document in {
             "recorded": recorded("two", update_id=2, chat={"id": self.OTHER, "type": "supergroup", "title": "x"}),
             "old import": old_import(1, "old", chat_id=-self.OTHER - 10**12),
+            "old import with the full id": old_import(1, "old", chat_id=self.OTHER),
         }.items():
             with self.subTest(name):
                 self.mongodb.documents.clear()
