@@ -131,7 +131,7 @@ class HistoryStore:
         """Find messages in these chats, the newest first. `after` is what the page before names as `next`.
 
         If the first page is empty, it shows the messages that come closest instead. Raises TimeoutError after
-        SEARCH_LIMIT seconds.
+        SEARCH_LIMIT seconds, or psycopg's OperationalError if there is no connection to the database.
         """
         async with self._database.connection(SEARCH_LIMIT) as connection:
             # The first one is in case the server is not told that nobody waits any more. The second one is for the time

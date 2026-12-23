@@ -10,7 +10,7 @@ from typing import Self
 
 from psycopg import AsyncConnection, ProgrammingError
 from psycopg.conninfo import make_conninfo
-from psycopg_pool import AsyncConnectionPool
+from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
 
 logger = logging.getLogger(__name__)
@@ -61,10 +61,18 @@ class Database:
         """Lend a connection for one transaction, which is committed at the end of the block or rolled back after an error.
 
         If the wait for the connection and the block together take longer than `limit` seconds, the running query is
-        cancelled and TimeoutError raised. A server that does not react can delay this by 10 seconds.
+        cancelled and TimeoutError raised. A server that does not react can delay this by 10 seconds. If there was no
+        connection within the limit, PoolTimeout is raised, an OperationalError like that of a connection that breaks.
         """
-        async with asyncio.timeout(limit), self._pool.connection() as connection:
-            yield connection
+        lent = False
+        try:
+            async with asyncio.timeout(limit), self._pool.connection() as connection:
+                lent = True
+                yield connection
+        except TimeoutError:
+            if lent:
+                raise
+            raise PoolTimeout(f"no connection to the database within {limit} seconds") from None
 
     @asynccontextmanager
     async def lock(self) -> AsyncGenerator[AsyncConnection]:

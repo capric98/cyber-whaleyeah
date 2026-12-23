@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg_pool import PoolTimeout
 
 from integration.postgres import DatabaseTestCase, fresh_database, on_server
 from whaleyeah.storage.database import MIGRATIONS, Database
@@ -197,7 +198,7 @@ class ConnectionTests(DatabaseTestCase):
                     others.create_task(keep())
                 await taken.wait()
                 started = monotonic()
-                with self.assertRaises(TimeoutError):
+                with self.assertRaisesRegex(PoolTimeout, "no connection to the database within 0.2 seconds"):
                     async with database.connection(limit=0.2):
                         self.fail("a sixth connection")
                 self.assertLess(monotonic() - started, 2)
@@ -261,7 +262,7 @@ class PasswordTests(DatabaseTestCase):
             on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS false")
             on_server("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s", name)
             with self.assertLogs(level="INFO") as logs:
-                with self.assertRaises(TimeoutError) as caught:
+                with self.assertRaises(PoolTimeout) as caught:
                     async with database.connection(limit=0.5):
                         self.fail("connected")
                 with self.assertRaises(psycopg.OperationalError) as refused:
