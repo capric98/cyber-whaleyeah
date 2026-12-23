@@ -176,6 +176,18 @@ class SauceNaoTests(BotTestCase):
                 self.assertEqual(reply["reply_parameters"]["message_id"], 7)  # The command is already deleted.
                 self.assertRegex(self.log.getvalue()[logged_before:], rf"\[WARNING\].*{reason}")
 
+    async def test_result_that_cannot_be_shown_is_reported(self):
+        for result, reason in [
+            (match("90", None), "AttributeError"),
+            (match("90", "Pixiv", author_name="Painter" * 999), "BadRequest: Message is too long"),
+        ]:
+            with self.subTest(reason):
+                self.answer = httpx.Response(200, json={"header": FOUND["header"], "results": [result]})
+                *_, reply = await self.send("/saucenao", reply_to_message=message(message_id=7, **photo(90)))
+                self.assertEqual(reply["text"], "服务器返回错误，请稍后再试")
+                self.assertEqual(reply["reply_parameters"]["message_id"], 7)
+                self.assertRegex(self.log.getvalue(), rf"\[WARNING\].*{reason}")
+
     async def test_unreachable_website_is_reported_and_logged_without_the_key(self):
         def fail(request):
             raise httpx.ConnectError(f"no route to {request.url}")

@@ -35,18 +35,16 @@ async def create(settings: Settings, services: Services) -> Feature:
             await services.delivery.delete(call.message)
 
         try:
-            matches = await search(picture)
-        except Exception as error:
-            logger.warning(f"could not search for a picture: {type(error).__name__}: {error}")
+            if matches := await search(picture):
+                await services.delivery.reply_text(
+                    message, _as_html(matches[:_SHOWN_MATCHES]), parse_mode=ParseMode.HTML,
+                    link_preview_options=LinkPreviewOptions(is_disabled=True),
+                )
+            else:
+                await services.delivery.reply_text(message, "没有找到相似的图片哦😢")
+        except Exception as error:  # also if Telegram does not accept the answer
+            logger.warning(f"could not find the source of a picture: {type(error).__name__}: {error}")
             await services.delivery.reply_text(message, "服务器返回错误，请稍后再试")
-            return
-        if matches:
-            await services.delivery.reply_text(
-                message, _as_html(matches[:_SHOWN_MATCHES]), parse_mode=ParseMode.HTML,
-                link_preview_options=LinkPreviewOptions(is_disabled=True),
-            )
-        else:
-            await services.delivery.reply_text(message, "没有找到相似的图片哦😢")
 
     async def search(picture: PhotoSize | Document) -> list[Match]:
         file = await picture.get_file()

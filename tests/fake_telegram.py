@@ -12,6 +12,7 @@ from urllib.parse import unquote
 import warnings
 
 from telegram import Bot
+from telegram.constants import MessageLimit
 from telegram.error import RetryAfter
 from telegram.request import BaseRequest
 from telegram.warnings import PTBDeprecationWarning
@@ -120,7 +121,10 @@ class FakeTelegram(BaseRequest):
             self.calls.append((name, parameters))
         if delay := self.delays.get((name, parameters.get("chat_id"))):
             await delay.wait()
-        if error := self.errors.get(name) or self.errors.get((name, parameters.get("chat_id"))):
+        error = self.errors.get(name) or self.errors.get((name, parameters.get("chat_id")))
+        if name == "sendMessage" and len(parameters["text"]) > MessageLimit.MAX_TEXT_LENGTH:
+            error = "Bad Request: message is too long"
+        if error:
             code = {"Unauthorized": 401, "Forbidden": 403}.get(error.split(":")[0], 400)
             return code, json.dumps({"ok": False, "error_code": code, "description": error}).encode()
         if name == "getUpdates":
