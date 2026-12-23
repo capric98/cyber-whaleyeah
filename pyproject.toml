@@ -32,3 +32,12 @@ constraint-dependencies = [
     "pyromark<0.11",
     "websockets<17",
 ]
+
+[dependency-groups]
+dev = [
+    "ruff~=0.17.8",
+]
+
+[tool.ruff.lint]
+# Find calls that block the event loop, and tasks that nobody holds.
+select = ["ASYNC2", "RUF006"]
