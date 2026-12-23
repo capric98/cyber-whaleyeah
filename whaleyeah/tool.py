@@ -1,0 +1,86 @@
+"""How the command line tools report what they do, and how they end.
+
+The terminal shows numbers, ids and reasons, but no texts of messages. Errors of a database may quote them, so of an
+unexpected error only the kind and the place are shown.
+"""
+
+import asyncio
+import time
+import traceback
+from collections.abc import Coroutine, Iterator, Sequence
+from typing import Any
+
+import psycopg
+
+from .config import Redactor
+from .storage.status import NotReady
+
+
+PROGRESS_INTERVAL = 10  # seconds
+LISTED = 50  # ids
+
+
+class Problem(Exception):
+    """Keeps a tool from doing its work. The message tells the owner why, without texts of messages."""
+
+
+def run_tool(work: Coroutine[Any, Any, bool], redact: Redactor) -> None:
+    """Run a tool, and end the program with exit code 0 only if it returns True. The next command relies on that."""
+    began = time.monotonic()
+    try:
+        succeeded = asyncio.run(work)
+    except KeyboardInterrupt:
+        say("Interrupted.")
+        succeeded = False
+    except Exception as error:
+        say(redact(explain(error)))
+        succeeded = False
+    say(f"{"Finished" if succeeded else "Failed"} after {duration(time.monotonic() - began)}.")
+    raise SystemExit(0 if succeeded else 1)
+
+
+def say(text: str) -> None:
+    print(text, flush=True)
+
+
+def explain(error: BaseException) -> str:
+    if isinstance(error, Problem | NotReady):
+        return str(error)
+    if isinstance(error, psycopg.OperationalError) and error.sqlstate is None:
+        return f"The connection to PostgreSQL failed: {error}"
+    if isinstance(error, TimeoutError):
+        return f"This took too long: {str(error) or "the database did not answer in time"}"
+    return "\n".join(["An unexpected error stopped the tool.", *_places(error)])
+
+
+def _places(error: BaseException | None) -> Iterator[str]:
+    """Describe an error, and those that led to it, without their messages."""
+    while error is not None:
+        yield "".join(traceback.format_tb(error.__traceback__)).rstrip()
+        yield " ".join(filter(None, [type(error).__qualname__, getattr(error, "sqlstate", None)]))
+        error = error.__cause__ or error.__context__
+
+
+def duration(seconds: float) -> str:
+    minutes, seconds = divmod(round(seconds), 60)
+    return f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
+
+
+def id_list(ids: Sequence[object]) -> str:
+    """List ids, but not thousands of them."""
+    more = len(ids) - LISTED
+    return ", ".join(map(str, ids[:LISTED])) + (f" and {more:,} more" if more > 0 else "")
+
+
+class Progress:
+    """Says now and then how far a tool is."""
+
+    def __init__(self, what: str, total: int | None = None) -> None:
+        self._what = what
+        self._total = f" of {total:,}" if total else ""
+        self._said = time.monotonic()
+
+    def at(self, number: int) -> None:
+        if time.monotonic() - self._said >= PROGRESS_INTERVAL:
+            say(f"  {number:,}{self._total} {self._what}")
+            self._said = time.monotonic()

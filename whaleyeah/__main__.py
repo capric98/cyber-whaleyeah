@@ -39,11 +39,14 @@ def run_bot(path: str | PathLike[str]) -> None:
         raise SystemExit(1) from None
 
 
-def prepare(path: str | PathLike[str]) -> tuple[Settings, list[Entry], Redactor]:
-    """Read the configuration, set up the log, and log all complaints about the configuration."""
+def prepare(path: str | PathLike[str], addresses: Sequence[str] = ()) -> tuple[Settings, list[Entry], Redactor]:
+    """Read the configuration, set up the log, and log all complaints about the configuration.
+
+    Passwords in the given addresses of databases become secrets like those in the configuration.
+    """
     settings, complaints = load_settings(path)
     entries, more_complaints = read_entries(settings)
-    redact = Redactor(settings, [entry.settings for entry in entries])
+    redact = Redactor(settings, [entry.settings for entry in entries], addresses)
     set_up_log(settings.log_level, redact)
     for complaint in complaints + more_complaints:
         logger.warning(complaint)

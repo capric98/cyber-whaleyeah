@@ -227,13 +227,18 @@ class Redactor:
     which a feature may pass on without a look at them.
     """
 
-    def __init__(self, settings: Settings, features: Iterable[SettingsModel] = ()) -> None:
+    def __init__(
+        self, settings: Settings, features: Iterable[SettingsModel] = (), addresses: Iterable[str] = (),
+    ) -> None:
+        """``addresses`` are those of databases that are not in the configuration."""
         token = settings.token.get_secret_value()
         secrets = [
             # The number of the bot before the colon is public. If nothing follows a colon, the whole text is secret.
             token.partition(":")[2] or token,
-            *_passwords(settings.database.uri.get_secret_value()),
-            *_passwords(settings.paste_url),
+            *[
+                *_passwords(address)
+                for address in (settings.database.uri.get_secret_value(), settings.paste_url, *addresses)
+            ],
             *_secrets(list(features)),
         ]
         if isinstance(settings, WebhookSettings):

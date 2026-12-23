@@ -320,6 +320,10 @@ class RedactorTests(ConfigTestCase):
     def test_text_of_an_exception(self):
         self.assertEqual(Redactor(self.load()[0])(ValueError("fake-secret 7")), "*********** 7")
 
+    def test_passwords_in_other_addresses_are_hidden(self):
+        redact = Redactor(self.load()[0], addresses=["postgresql://bot:hunter2@db/x", "mongodb://bot:p%40ss@db"])
+        self.assertEqual(redact("hunter2 p%40ss p@ss fake-secret"), "******* ****** **** ***********")
+
 
 class LogTests(ConfigTestCase):
     @contextlib.contextmanager
