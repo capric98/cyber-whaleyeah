@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from fake_server import configured
 from fake_telegram import FakeTelegram
+from integration.postgres import make_ready
 from legacy.fake_mongodb import ADDRESS, document_of, examples, old_import, recorded
 from legacy.move import GROUP_ID, MoveTestCase
 from whaleyeah.features.history.store import HistoryStore
@@ -96,7 +97,7 @@ class RepetitionTests(MoveTestCase):
     async def test_copy_only_adds_after_the_new_bot_has_started(self):
         self.mongodb.insert(recorded("one", update_id=1, message_id=1))
         await self.copy()
-        await status.end_verification(self.database, matches=True)
+        await make_ready(self.database)
         await status.check_status(self.database)
         self.mongodb.documents.clear()
         self.mongodb.insert(recorded("two", update_id=2, message_id=2))
@@ -113,7 +114,7 @@ class RepetitionTests(MoveTestCase):
         ])
         await self.copy()
         whole = self.stored("m::text, o::text")
-        await status.end_verification(self.database, matches=True)
+        await make_ready(self.database)
 
         save = HistoryStore.save
         with patch.object(mongodb, "BATCH", 7), patch.object(HistoryStore, "save") as interrupted:

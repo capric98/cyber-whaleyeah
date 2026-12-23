@@ -12,6 +12,7 @@ from psycopg.errors import ReadOnlySqlTransaction
 from fake_export import GROUP_ID, edited, exported, service, write_export
 from fake_server import configured
 from fake_telegram import BOT_ID, MEMBER, FakeTelegram
+from integration.postgres import make_ready
 from legacy.fake_mongodb import ADDRESS, document_of, examples, old_import, recorded
 from legacy.move import MoveTestCase, with_sorted_ids
 from test_history_messages import marked
@@ -341,7 +342,7 @@ class NewBotTests(VerifyTestCase):
 
     async def used(self):
         await self.move()
-        await status.end_verification(self.database, matches=True)
+        await make_ready(self.database)
         await status.check_status(self.database)
 
     async def test_what_the_new_bot_has_recorded(self):
@@ -465,6 +466,18 @@ class StatusTests(VerifyTestCase):
         self.assertFalse(await self.verify())
         self.assertIs(await self.status(), Status.UNVERIFIED)
         self.assertFalse(await self.verify(final=True))
+        self.assertIs(await self.status(), Status.UNVERIFIED)
+
+    async def test_final_check_that_stops_halfway(self):
+        """An earlier permission does not outlive it."""
+        await self.move()
+        self.assertTrue(await self.verify(final=True))
+        self.path.write_bytes(self.path.read_bytes()[:-5])
+        with self.assertRaisesRegex(Problem, "damaged"):
+            await self.verify()
+        self.assertIs(await self.status(), Status.READY)
+        with self.assertRaisesRegex(Problem, "damaged"):
+            await self.verify(final=True)
         self.assertIs(await self.status(), Status.UNVERIFIED)
 
     async def test_not_at_the_same_time_as_another_tool(self):

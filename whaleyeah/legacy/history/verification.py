@@ -17,7 +17,7 @@ from os import PathLike
 from typing import Any
 
 from ...storage.database import Database
-from ...storage.status import Status, end_verification, only_tool, read_status
+from ...storage.status import Status, only_tool, permit_start, read_status, withdraw_permission
 from ...tg.commands import NON_ASCII
 from ...tool import Ids, Problem, Progress, say
 from .evidence import OLD_IMPORT, Export, Seen, read_document, read_exported, read_update
@@ -47,7 +47,9 @@ async def verify(
 
     ``accepted`` is the number of documents and exported messages that cannot be read, if the owner has looked at them.
     """
-    async with only_tool(database):
+    async with only_tool(database) as tool:
+        if final:  # Should this check stop halfway, an earlier one no longer counts.
+            await withdraw_permission(database)
         status, copied_at = await read_status(database)
         sources = _Sources(chats, commands, bots, copied_at)
         await sources.read_export(path)
@@ -57,13 +59,13 @@ async def verify(
             failures += await _compare(tables, sources.expectation, used=status is Status.IN_USE, final=final)
             failures += await _try_searches(tables)
 
-        if final or failures:
-            await end_verification(database, matches=not failures)
         if failures:
+            await withdraw_permission(database)
             say("\n- ".join(["NOT EVERYTHING IS RIGHT:", *failures]))
         elif not final:
             say("Everything matches. This check was not final, so the new bot does not start yet.")
         else:
+            await permit_start(database, tool)
             say("Everything matches. The new bot may start" + ("." if status is Status.IN_USE else ", within an hour from now."))
         return not failures
 

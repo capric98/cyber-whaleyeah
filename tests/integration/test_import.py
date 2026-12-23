@@ -10,7 +10,7 @@ from unittest.mock import patch
 from fake_export import GROUP_ID, edited, exported, service, write_export
 from fake_server import configured
 from fake_telegram import BOT_ID, FakeTelegram
-from integration.postgres import DatabaseTestCase
+from integration.postgres import DatabaseTestCase, make_ready
 from test_history_messages import marked
 from whaleyeah.__main__ import main
 from whaleyeah.features.history import importer
@@ -170,13 +170,13 @@ class EarlyMessageTests(ImportTestCase):
 
 class StatusTests(ImportTestCase):
     async def test_import_withdraws_the_permission_to_start_before_it_changes_anything(self):
-        await status.end_verification(self.database, matches=True)
+        await make_ready(self.database)
         with patch.object(HistoryStore, "save", side_effect=ZeroDivisionError), self.assertRaises(ZeroDivisionError):
             await self.import_messages(exported(1, "hello"))
         self.assertIs((await status.read_status(self.database))[0], Status.UNVERIFIED)
 
     async def test_running_bot_is_not_disturbed(self):
-        await status.end_verification(self.database, matches=True)
+        await make_ready(self.database)
         await status.check_status(self.database)
         save = HistoryStore.save
 
@@ -197,7 +197,7 @@ class StatusTests(ImportTestCase):
         self.assertEqual(self.stored(), [])
 
     async def test_refused_export_changes_nothing(self):
-        await status.end_verification(self.database, matches=True)
+        await make_ready(self.database)
         write_export(self.path, [exported(1, "hello")], chat_id=-1003)
         with self.assertRaises(Problem):
             await self.import_file()

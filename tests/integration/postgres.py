@@ -8,6 +8,8 @@ import unittest
 import psycopg
 from psycopg.conninfo import make_conninfo
 
+from whaleyeah.storage.status import only_tool, permit_start
+
 
 SERVER = os.environ.get("TEST_DATABASE_URL")
 
@@ -24,6 +26,12 @@ def fresh_database(add_cleanup):
     on_server(f"CREATE DATABASE {name}")
     add_cleanup(on_server, f"DROP DATABASE {name} WITH (FORCE)")
     return make_conninfo(SERVER, dbname=name)
+
+
+async def make_ready(database):
+    """Let the bot start, as a final check does that has found no difference."""
+    async with only_tool(database) as tool:
+        await permit_start(database, tool)
 
 
 @unittest.skipUnless(SERVER, "TEST_DATABASE_URL is not set")

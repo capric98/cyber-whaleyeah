@@ -13,7 +13,7 @@ import ijson
 import psycopg
 
 from ...storage.database import Database
-from ...storage.status import begin_import, only_tool
+from ...storage.status import only_tool, withdraw_permission
 from ...tg.commands import CommandRule
 from ...tool import Ids, Problem, Progress, say
 from .messages import LeftOut, from_export
@@ -50,7 +50,7 @@ async def import_history(
 
     store = HistoryStore(database)
     async with only_tool(database):
-        await begin_import(database)
+        await withdraw_permission(database)
         revision = await store.next_import()
         say(f"Import {revision} for the chat {chat_id}:")
         tally, early = Tally(), Tally()

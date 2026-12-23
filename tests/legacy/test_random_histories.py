@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from fake_export import START, exported
 from fake_telegram import MEMBER
+from integration.postgres import make_ready
 from legacy.fake_mongodb import old_import, recorded
 from legacy.move import COMMANDS, GROUP_ID, MoveTestCase
 from telegram import Bot, Update
@@ -135,7 +136,7 @@ class RandomHistoryTests(MoveTestCase):
         self.mongodb.insert(*map(self.received, stored), *[old_import(sent.message_id, "old") for sent in self.some(versions, 0.1)])
         self.random.shuffle(self.mongodb.documents)  # Only their ids tell the order.
         if used:
-            await status.end_verification(self.database, matches=True)
+            await make_ready(self.database)
             await status.check_status(self.database)
         seen = self.some(versions, 0.4) if used else []
         self.random.shuffle(seen)

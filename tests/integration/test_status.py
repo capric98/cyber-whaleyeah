@@ -2,7 +2,9 @@
 
 import asyncio
 
-from integration.postgres import DatabaseTestCase
+from psycopg import OperationalError
+
+from integration.postgres import DatabaseTestCase, make_ready
 from whaleyeah.storage import status
 from whaleyeah.storage.database import Database
 from whaleyeah.storage.status import NotReady, Status
@@ -37,7 +39,7 @@ class StatusTestCase(DatabaseTestCase):
         if wanted in (Status.UNVERIFIED, Status.READY):
             await status.begin_copy(self.database)
         if wanted is Status.READY:
-            await status.end_verification(self.database, matches=True)
+            await make_ready(self.database)
         if wanted is Status.IN_USE:
             with self.assertLogs("whaleyeah.storage.status", "WARNING"):
                 await status.check_status(self.database)
@@ -54,7 +56,7 @@ class StartTests(StatusTestCase):
             await status.check_status(self.database)
 
     async def test_new_installation_that_has_imported_its_history(self):
-        await status.begin_import(self.database)
+        await status.withdraw_permission(self.database)
         self.add_message()
         with self.assertNoLogs("whaleyeah.storage.status"):
             await status.check_status(self.database)
@@ -99,26 +101,33 @@ class ToolTests(StatusTestCase):
                 self.query("TRUNCATE messages CASCADE")
 
     async def test_what_an_import_and_a_verification_do(self):
-        begin_import = lambda: status.begin_import(self.database)
-        matches = lambda: status.end_verification(self.database, matches=True)
-        differs = lambda: status.end_verification(self.database, matches=False)
-        for step, name, results in (
-            (begin_import, "import", [Status.NONE, Status.UNVERIFIED, Status.UNVERIFIED, Status.IN_USE]),
-            (matches, "matches", [Status.READY, Status.READY, Status.READY, Status.IN_USE]),
-            (differs, "differs", [Status.NONE, Status.UNVERIFIED, Status.UNVERIFIED, Status.IN_USE]),
+        for step, results in (
+            (status.withdraw_permission, [Status.NONE, Status.UNVERIFIED, Status.UNVERIFIED, Status.IN_USE]),
+            (make_ready, [Status.READY, Status.READY, Status.READY, Status.IN_USE]),
         ):
             for before, after in zip(Status, results, strict=True):
-                with self.subTest(name, before=before):
+                with self.subTest(step.__name__, before=before):
                     self.query("TRUNCATE feature_state")
                     await self.become(before)
-                    await step()
+                    await step(self.database)
                     self.assertIs(await self.status(), after)
 
     async def test_hour_begins_with_the_last_verification(self):
         await self.become(Status.READY)
         self.query("""UPDATE feature_state SET value = '{"name": "ready", "since": "2020-01-01"}' WHERE key = 'status'""")
-        await status.end_verification(self.database, matches=True)
+        await make_ready(self.database)
         await status.check_status(self.database)
+
+    async def test_permission_needs_the_lock_of_the_tool(self):
+        """If its connection has broken, another copy may have emptied the tables since the check."""
+        other = await self.enterAsyncContext(Database(self.uri))
+        with self.assertRaises(OperationalError):
+            async with status.only_tool(self.database) as tool:
+                self.query("SELECT pg_terminate_backend(%s)", tool.info.backend_pid)
+                async with status.only_tool(other):
+                    await status.begin_copy(other)
+                await status.permit_start(self.database, tool)
+        self.assertIs(await self.status(), Status.UNVERIFIED)
 
     async def test_start_of_the_last_copy(self):
         self.assertEqual(await status.read_status(self.database), (Status.NONE, None))
@@ -128,8 +137,8 @@ class ToolTests(StatusTestCase):
             [[after]] = self.query("SELECT clock_timestamp()")
             _, began = await status.read_status(self.database)
             self.assertTrue(before <= began <= after)
-            await status.end_verification(self.database, matches=True)
-            await status.begin_import(self.database)
+            await make_ready(self.database)
+            await status.withdraw_permission(self.database)
             self.assertEqual((await status.read_status(self.database))[1], began)
 
     async def test_only_one_tool_at_a_time(self):
@@ -153,8 +162,8 @@ class SimultaneousTests(StatusTestCase):
         async with asyncio.TaskGroup() as tasks:
             async with self.database.lock():
                 waiting = [
-                    tasks.create_task(status.begin_copy(self.database)), tasks.create_task(status.begin_import(self.database)),
-                    tasks.create_task(status.end_verification(self.database, matches=False)),
+                    tasks.create_task(status.begin_copy(self.database)), tasks.create_task(make_ready(self.database)),
+                    tasks.create_task(status.withdraw_permission(self.database)),
                 ]
                 done, _ = await asyncio.wait(waiting, timeout=0.3)
                 self.assertEqual(done, set())

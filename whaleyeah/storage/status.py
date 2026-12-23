@@ -78,13 +78,17 @@ async def check_status(database: Database) -> None:
 
 
 @asynccontextmanager
-async def only_tool(database: Database) -> AsyncGenerator[None]:
-    """Keep other tools out while the block runs, however long that takes, but not the bot."""
+async def only_tool(database: Database) -> AsyncGenerator[AsyncConnection]:
+    """Keep other tools out while the block runs, however long that takes, but not the bot.
+
+    The lock belongs to the connection that the block gets. If it breaks, another tool can begin, which nobody notices
+    before the connection is used again.
+    """
     async with database.connection(limit=math.inf) as connection:
         cursor = await connection.execute("SELECT pg_try_advisory_xact_lock(%s)", [TOOL_LOCK_KEY])
         if await cursor.fetchone() != (True,):
             raise NotReady("Another tool is working with the history. Wait until it has finished.")
-        yield
+        yield connection
 
 
 async def begin_copy(database: Database) -> bool:
@@ -98,22 +102,24 @@ async def begin_copy(database: Database) -> bool:
         return status is not Status.IN_USE
 
 
-async def begin_import(database: Database) -> None:
-    """What was verified before an import says nothing about the history after it."""
+async def withdraw_permission(database: Database) -> None:
+    """Keep the bot from starting until the history has been verified again: before an import, and before a new final check."""
     async with _locked(database) as connection:
         status, _ = await _read(connection)
         if status is Status.READY:
             await _write(connection, Status.UNVERIFIED)
 
 
-async def end_verification(database: Database, *, matches: bool) -> None:
-    """Let the bot start if the history matches its sources. If it does not, withdraw an earlier permission."""
+async def permit_start(database: Database, tool: AsyncConnection) -> None:
+    """Let the bot start, because the history matches its sources. ``tool`` is the connection from ``only_tool``.
+
+    If that one still works, no copy has begun since, and none can begin before the permission is written: it needs both locks.
+    """
     async with _locked(database) as connection:
+        await tool.execute("SELECT")
         status, _ = await _read(connection)
-        if status is not Status.IN_USE and matches:
+        if status is not Status.IN_USE:
             await _write(connection, Status.READY)
-        elif status is Status.READY:
-            await _write(connection, Status.UNVERIFIED)
 
 
 async def read_status(database: Database) -> tuple[Status, datetime | None]:
