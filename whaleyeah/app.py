@@ -37,6 +37,8 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
 
     async with AsyncExitStack() as resources:  # closes in reverse order, also if the start fails
         database = await open_database(settings.database.uri.get_secret_value(), resources)
+        if stop.is_set():
+            return
         http = await resources.enter_async_context(httpx.AsyncClient())
         application = build_application(settings)
         resources.push_async_callback(application.bot.shutdown)  # PTB forgets it if Telegram rejects the token
@@ -55,6 +57,8 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
         )
         for entry in entries:
             await add_feature(application, entry, services, resources)
+        if stop.is_set():
+            return
         await begin_use(database)
         await resources.enter_async_context(receiving(application, settings, stop))
         await stop.wait()

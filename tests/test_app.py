@@ -57,11 +57,10 @@ class StartAndStopTests(BotTestCase):
             return await method(*args)
         return close
 
-    def feature_that_records(self, name, on_create=lambda: None):
+    def feature_that_records(self, name):
         async def create(settings, services):
             async def close():
                 self.closed.append(name)
-            on_create()
             return Feature(close=close)
         return create
 
@@ -91,9 +90,22 @@ class StartAndStopTests(BotTestCase):
                 self.assertEqual(self.closed, ["updater", "handlers", *RESOURCES])
 
     def test_signal_during_the_start(self):
-        with known_feature("third", self.feature_that_records("third", stop_the_bot), settings=FeatureSettings):
-            self.run_program(plugins={**self.plugins, "third": {}})
-        self.assertEqual(self.closed, ["updater", "handlers", "third", *RESOURCES])
+        """Then the bot does not ask Telegram for anything more, and does not use the history."""
+        async def stop_here(*_):
+            stop_the_bot()
+            await asyncio.sleep(0.1)  # The event loop notices the signal in its next round.
+            return Feature()
+
+        for step, patcher, closed, calls in [
+            ("database", patch.object(app, "check_status", stop_here), ["database"], []),
+            ("features", known_feature("third", stop_here, settings=FeatureSettings), RESOURCES, ["getMe"]),
+        ]:
+            with self.subTest(step), patcher, patch.object(app, "begin_use") as begin_use:
+                self.telegram.calls.clear()
+                self.run_program(plugins=self.plugins | ({"third": {}} if step == "features" else {}))
+                self.assertEqual(self.closed, closed)
+                self.assertEqual([method for method, _ in self.telegram.calls], calls)
+                begin_use.assert_not_called()
 
     def test_failed_start_closes_what_was_opened(self):
         broken = {"side_effect": RuntimeError("out of order")}
