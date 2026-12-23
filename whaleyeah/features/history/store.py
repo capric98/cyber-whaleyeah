@@ -1,8 +1,12 @@
 """The chat history in PostgreSQL: saving messages and searching them. All SQL of the history is here."""
 
-from collections.abc import Collection, Iterable
+from collections import Counter
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
+import math
 import re
 from typing import Any, Literal
 
@@ -17,8 +21,12 @@ PAGE = 20
 NEWEST = 5000  # so many messages are searched without the index
 MOST_COUNTED = 1000
 SEARCH_LIMIT = 5  # seconds, for the first and the second search together
+VACUUM_LIMIT = 3600
 
 type Kind = Literal["text", "photo", "video", "animation", "audio", "voice", "document", "other"]
+# What saving a version did: the message is new, its text or kind has changed, a higher version has the same text, or the
+# stored version stays.
+type Outcome = Literal["new", "changed", "same", "kept"]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -71,8 +79,8 @@ class HistoryStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    async def save(self, versions: Iterable[Version]) -> None:
-        """Save one or many versions of messages in one transaction.
+    async def save(self, versions: Iterable[Version]) -> Counter[Outcome]:
+        """Save one or many versions of messages in one transaction. Return how many of them had which outcome.
 
         Of several versions of a message the one with the later edit stays, and any edit wins over none. If this does not
         decide, a recorded version wins over an imported one, and then the higher revision wins. The original is that
@@ -85,20 +93,30 @@ class HistoryStore:
         Save at most about 1,000 versions at a time. All of them share the time limit of Database.connection(), and the
         event loop stands still while they are prepared, for tens of milliseconds if there are thousands of long texts.
         """
-        # In the same order everywhere, so that two batches cannot wait for each other.
-        versions = sorted(versions, key=lambda version: (version.chat_id, version.message_id))
-        async with self._database.connection() as connection, connection.cursor() as cursor:
-            await cursor.executemany(SAVE_MESSAGE, [
-                (
-                    version.chat_id, version.message_id, version.sender_id, clean(version.sender_name), version.sent_at,
-                    version.edited_at, version.recorded, version.revision, version.kind, clean(version.text),
-                )
-                for version in versions
-            ])
-            await cursor.executemany(SAVE_ORIGINAL, [
-                (version.chat_id, version.message_id, version.edited_at, version.revision, version.original)
-                for version in versions if version.recorded and version.original is not None
-            ])
+        async with self._database.connection() as connection:
+            return await _save(connection, versions)
+
+    @asynccontextmanager
+    async def replacing_early_messages(
+        self, chat_id: int,
+    ) -> AsyncGenerator[Callable[[Iterable[Version]], Awaitable[Counter[Outcome]]]]:
+        """Replace the messages of a chat from before it became a supergroup, which have negative ids.
+
+        The block gets a function that saves like ``save``. Everything is one transaction, however long it takes: if the
+        block fails, the old messages stay.
+        """
+        async with self._database.connection(limit=math.inf) as connection:
+            await connection.execute("DELETE FROM messages WHERE chat_id = %s AND message_id < 0", [chat_id])
+            yield partial(_save, connection)
+
+    async def vacuum(self) -> None:
+        """After many changes, give PostgreSQL the statistics by which it finds fast ways to search."""
+        async with self._database.connection(VACUUM_LIMIT) as connection:
+            await connection.set_autocommit(True)  # VACUUM is not possible in a transaction
+            try:
+                await connection.execute("VACUUM (ANALYZE) messages, message_originals")
+            finally:
+                await connection.set_autocommit(False)
 
     async def next_import(self) -> int:
         """The number for a new import, higher than all before."""
@@ -150,6 +168,28 @@ def clean(text: str) -> str:
     return re.sub("[\0\ud800-\udfff]", "", text)
 
 
+async def _save(connection: AsyncConnection, versions: Iterable[Version]) -> Counter[Outcome]:
+    # In the same order everywhere, so that two batches cannot wait for each other.
+    versions = sorted(versions, key=lambda version: (version.chat_id, version.message_id))
+    outcomes: Counter[Outcome] = Counter()
+    async with connection.cursor(row_factory=scalar_row) as cursor:
+        await cursor.executemany(SAVE_MESSAGE, [
+            (
+                version.chat_id, version.message_id, version.sender_id, clean(version.sender_name), version.sent_at,
+                version.edited_at, version.recorded, version.revision, version.kind, clean(version.text),
+            )
+            for version in versions
+        ], returning=True)
+        async for result in cursor.results():
+            outcomes.update(await result.fetchall())
+        await cursor.executemany(SAVE_ORIGINAL, [
+            (version.chat_id, version.message_id, version.edited_at, version.revision, version.original)
+            for version in versions if version.recorded and version.original is not None
+        ])
+    outcomes["kept"] = len(versions) - outcomes.total()
+    return outcomes
+
+
 async def _fetch(
     connection: AsyncConnection, row_factory: Any, query: str, parameters: dict[str, Any] | None = None,
 ) -> list[Any]:
@@ -170,6 +210,11 @@ SET sender_name = CASE WHEN excluded.recorded THEN excluded.sender_name ELSE m.s
     kind        = excluded.kind,
     text        = excluded.text
 WHERE (excluded.edited_at, excluded.recorded, excluded.revision) > (m.edited_at, m.recorded, m.revision)
+RETURNING CASE
+    WHEN old.message_id IS NULL THEN 'new'
+    WHEN (old.kind, old.text) = (new.kind, new.text) THEN 'same'
+    ELSE 'changed'
+END
 """
 
 SAVE_ORIGINAL = """

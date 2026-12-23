@@ -137,7 +137,52 @@ class SavingTests(DatabaseTestCase):
         with self.assertRaises(psycopg.errors.InvalidTextRepresentation):
             await self.store.save([recorded("good"), recorded("bad", message_id=2, original="{")])
         self.assertEqual(self.stored("text"), [])
-        await self.store.save([])
+        self.assertEqual((await self.store.save([])).total(), 0)
+
+    async def test_what_saving_did(self):
+        async def save(*versions):
+            return dict(+await self.store.save(versions))
+
+        first = recorded("first")
+        self.assertEqual(await save(first, replace(first, message_id=2)), {"new": 2})
+        self.assertEqual(await save(first, replace(first, message_id=2, revision=101)), {"kept": 1, "same": 1})
+        self.assertEqual(await save(recorded("second", edited_at=LATER)), {"changed": 1})
+        self.assertEqual(await save(recorded("second", edited_at=LATER, revision=101, kind="photo")), {"changed": 1})
+        self.assertEqual(await save(imported("third", edited_at=LATER), imported("third", message_id=3)), {"kept": 1, "new": 1})
+        twice = [recorded("a", message_id=4), recorded("b", message_id=4, revision=101)]
+        self.assertEqual(await save(*twice), {"new": 1, "changed": 1})
+
+    async def test_early_messages_are_replaced_as_a_whole_or_not_at_all(self):
+        early = [imported("old 1", message_id=-1), imported("old 2", message_id=-2), imported("other", chat_id=CHAT - 1, message_id=-2)]
+        await self.store.save([*early, imported("late")])
+        rows = "chat_id, message_id, text"
+        before = self.stored(rows)
+
+        with self.assertRaises(ZeroDivisionError):
+            async with self.store.replacing_early_messages(CHAT) as save:
+                await save([imported("new 2", message_id=-2, revision=2)])
+                1 / 0
+        self.assertEqual(self.stored(rows), before)
+
+        async with self.store.replacing_early_messages(CHAT) as save:
+            self.assertEqual(dict(+await save([imported("new 2", message_id=-2)])), {"new": 1})
+            await self.store.save([recorded("meanwhile", message_id=5)])  # nobody has to wait
+            self.assertEqual(await save([imported("new 3", message_id=-3)]), {"new": 1, "kept": 0})
+            self.assertEqual(self.stored(rows), [*before, (CHAT, 5, "meanwhile")])
+        self.assertEqual(self.stored(rows), [
+            (CHAT - 1, -2, "other"), (CHAT, -3, "new 3"), (CHAT, -2, "new 2"), (CHAT, 1, "late"), (CHAT, 5, "meanwhile"),
+        ])
+
+    async def test_vacuum_updates_the_statistics(self):
+        await self.store.save([recorded("hello", message_id=number) for number in range(50)])
+        await self.store.vacuum()
+        self.assertEqual(
+            self.query("SELECT relname, reltuples FROM pg_class WHERE relname IN ('messages', 'message_originals') ORDER BY 1"),
+            [("message_originals", 50), ("messages", 50)],
+        )
+        with self.assertRaises(psycopg.errors.InvalidTextRepresentation):  # the connection still makes transactions
+            await self.store.save([recorded("bad", message_id=50, original="{")])
+        self.assertEqual(len(self.stored("text")), 50)
 
     async def test_imports_are_numbered(self):
         self.assertEqual([await self.store.next_import() for _ in range(3)], [1, 2, 3])
