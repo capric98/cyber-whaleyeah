@@ -67,6 +67,9 @@ class Position:
     message_id: int
 
 
+type Save = Callable[[Iterable[Version]], Awaitable[Counter[Outcome]]]
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Page:
     messages: list[Message]
@@ -99,15 +102,15 @@ class HistoryStore:
     @asynccontextmanager
     async def replacing_early_messages(
         self, chat_id: int,
-    ) -> AsyncGenerator[Callable[[Iterable[Version]], Awaitable[Counter[Outcome]]]]:
+    ) -> AsyncGenerator[tuple[int, Save]]:
         """Replace the messages of a chat from before it became a supergroup, which have negative ids.
 
-        The block gets a function that saves like ``save``. Everything is one transaction, however long it takes: if the
-        block fails, the old messages stay.
+        The block gets the number of old messages and a function that saves like ``save``. Everything is one transaction,
+        however long it takes: if the block fails, the old messages stay.
         """
         async with self._database.connection(limit=math.inf) as connection:
-            await connection.execute("DELETE FROM messages WHERE chat_id = %s AND message_id < 0", [chat_id])
-            yield partial(_save, connection)
+            deleted = await connection.execute("DELETE FROM messages WHERE chat_id = %s AND message_id < 0", [chat_id])
+            yield deleted.rowcount, partial(_save, connection)
 
     async def vacuum(self) -> None:
         """After many changes, give PostgreSQL the statistics by which it finds fast ways to search."""
@@ -172,7 +175,8 @@ async def _save(connection: AsyncConnection, versions: Iterable[Version]) -> Cou
     # In the same order everywhere, so that two batches cannot wait for each other.
     versions = sorted(versions, key=lambda version: (version.chat_id, version.message_id))
     outcomes: Counter[Outcome] = Counter()
-    async with connection.cursor(row_factory=scalar_row) as cursor:
+    # The transaction inside that of the connection allows to go on after an error.
+    async with connection.transaction(), connection.cursor(row_factory=scalar_row) as cursor:
         await cursor.executemany(SAVE_MESSAGE, [
             (
                 version.chat_id, version.message_id, version.sender_id, clean(version.sender_name), version.sent_at,

@@ -159,13 +159,16 @@ class SavingTests(DatabaseTestCase):
         before = self.stored(rows)
 
         with self.assertRaises(ZeroDivisionError):
-            async with self.store.replacing_early_messages(CHAT) as save:
+            async with self.store.replacing_early_messages(CHAT) as (_, save):
                 await save([imported("new 2", message_id=-2, revision=2)])
                 1 / 0
         self.assertEqual(self.stored(rows), before)
 
-        async with self.store.replacing_early_messages(CHAT) as save:
+        async with self.store.replacing_early_messages(CHAT) as (number, save):
+            self.assertEqual(number, 2)
             self.assertEqual(dict(+await save([imported("new 2", message_id=-2)])), {"new": 1})
+            with self.assertRaises(psycopg.errors.NumericValueOutOfRange):  # and the others stay
+                await save([imported("good", message_id=-4), imported("bad", message_id=-5, sender_id=2**70)])
             await self.store.save([recorded("meanwhile", message_id=5)])  # nobody has to wait
             self.assertEqual(await save([imported("new 3", message_id=-3)]), {"new": 1, "kept": 0})
             self.assertEqual(self.stored(rows), [*before, (CHAT, 5, "meanwhile")])
