@@ -111,6 +111,21 @@ class ImportTests(ImportTestCase):
         await self.import_messages(*[exported(number, "text") for number in range(1, 31)])
         self.assertEqual(self.query("SELECT reltuples FROM pg_class WHERE relname = 'messages'"), [(30,)])
 
+    async def test_file_that_is_replaced_meanwhile(self):
+        """The messages come from the export whose chat was checked, not from another one that has its name now."""
+        write_export(self.path, [exported(1, "right")])
+        other = self.path.with_name("other.json")
+        write_export(other, [exported(2, "wrong")], chat_id=-1003)
+        next_import = HistoryStore.next_import
+
+        async def replace(store):
+            other.replace(self.path)
+            return await next_import(store)
+
+        with patch.object(HistoryStore, "next_import", replace):
+            await self.import_file()
+        self.assertEqual(self.stored(), [(1, "right")])
+
     async def test_empty_export(self):
         with self.assertRaisesRegex(Problem, "contains no messages"):
             await self.import_messages()

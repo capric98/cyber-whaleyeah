@@ -44,7 +44,15 @@ async def import_history(
     Messages from before the group became a supergroup have negative ids, which are different in every export. They can
     only be replaced as a whole, which ``complete`` allows.
     """
-    chat_id = await _read_chat_id(path)
+    # One open file for everything, because somebody may put another export in its place meanwhile.
+    async with _open(path) as file:
+        return await _import(database, file, chats, commands, bots, complete)
+
+
+async def _import(
+    database: Database, file: _File, chats: Collection[int], commands: CommandRule, bots: Collection[int], complete: bool,
+) -> bool:
+    chat_id = await _read_chat_id(file)
     if chat_id not in chats:
         raise Problem(f"This is an export of the chat {chat_id}, but the configuration names {", ".join(map(str, chats))}.")
 
@@ -56,7 +64,7 @@ async def import_history(
         tally, early = Tally(), Tally()
         replacing = store.replacing_early_messages(chat_id) if complete else nullcontext((0, None))
         async with replacing as (replaced, save_early):
-            async for messages in _read_batches(path):
+            async for messages in _read_batches(file):
                 versions = tally.convert(
                     messages, lambda message: from_export(message, chat_id, revision, commands, bots), _name,
                 )
@@ -137,15 +145,14 @@ class Tally:
         return "\n".join([f"{number:>12,} {text}" for number, text in lines if number])
 
 
-async def _read_chat_id(path: str | PathLike[str]) -> int:
+async def _read_chat_id(file: _File) -> int:
     """Read the beginning of an export up to the messages, and refuse what does not belong to a supergroup."""
     header: dict[str, Any] = {}
-    async with _open(path) as file:
-        async for key, event, value in ijson.parse_async(file, buf_size=BUFFER):
-            if key in ("name", "type", "id"):
-                header[key] = value
-            elif event == "map_key" and value not in ("name", "type", "id"):
-                break
+    async for key, event, value in ijson.parse_async(file, buf_size=BUFFER):
+        if key in ("name", "type", "id"):
+            header[key] = value
+        elif event == "map_key" and value not in ("name", "type", "id"):
+            break
     match header:
         case {"type": "private_supergroup" | "public_supergroup", "id": int(number)} if value == "messages":
             return -(10**12 + number)
@@ -162,16 +169,16 @@ async def _read_chat_id(path: str | PathLike[str]) -> int:
     )
 
 
-async def _read_batches(path: str | PathLike[str]) -> AsyncIterator[list[Any]]:
+async def _read_batches(file: _File) -> AsyncIterator[list[Any]]:
     progress, number, batch = Progress("messages"), 0, []
-    async with _open(path) as file:
-        async for message in ijson.items_async(file, "messages.item", buf_size=BUFFER):
-            number += 1
-            batch.append(message)
-            if len(batch) == BATCH:
-                yield batch
-                batch = []
-                progress.at(number)
+    await file.rewind()
+    async for message in ijson.items_async(file, "messages.item", buf_size=BUFFER):
+        number += 1
+        batch.append(message)
+        if len(batch) == BATCH:
+            yield batch
+            batch = []
+            progress.at(number)
     if batch:
         yield batch
 
@@ -206,3 +213,6 @@ class _File:
 
     async def read(self, size: int) -> bytes:
         return await asyncio.to_thread(self._file.read, size)
+
+    async def rewind(self) -> None:
+        await asyncio.to_thread(self._file.seek, 0)
