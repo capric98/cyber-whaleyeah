@@ -277,12 +277,12 @@ class RedactorTests(ConfigTestCase):
 
 class LogTests(ConfigTestCase):
     @contextlib.contextmanager
-    def log(self, level):
-        """Set the log up, and give what goes to stderr."""
+    def log(self, level, *handlers):
+        """Set the log up, although it has these handlers already, and give what goes to stderr."""
         loggers = [logging.getLogger(name) for name in [None, "whaleyeah", "httpx", "httpx2"]]
         before = [logger.level for logger in loggers]
         stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr), patch.object(logging.getLogger(), "handlers", []):
+        with contextlib.redirect_stderr(stderr), patch.object(logging.getLogger(), "handlers", list(handlers)):
             try:
                 set_up_log(level, Redactor(self.load()[0]))
                 yield stderr
@@ -312,6 +312,13 @@ class LogTests(ConfigTestCase):
         self.assertEqual(traceback[0], "Traceback (most recent call last):")
         self.assertEqual(traceback[-1], "RuntimeError: GET /bot123456:***********/x")
         self.assertNotIn("fake-secret", stderr.getvalue())
+
+    def test_other_handlers_are_removed(self):
+        other = io.StringIO()
+        with self.log(logging.INFO, logging.StreamHandler(other)) as stderr:
+            logging.getLogger("a.library").warning("fake-secret")
+        self.assertRegex(stderr.getvalue(), r" - a\.library - \*{11}\n$")
+        self.assertEqual(other.getvalue(), "")
 
 
 if __name__ == "__main__":
