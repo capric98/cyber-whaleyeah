@@ -5,13 +5,12 @@ from contextlib import contextmanager, suppress
 import signal
 
 import psycopg
-from psycopg.conninfo import conninfo_to_dict
 
 from fake_bot import BotTestCase
 from fake_features import create_echo, known_feature
 from fake_server import configured
 from fake_telegram import ADMIN, message
-from integration.postgres import DatabaseTestCase, make_ready, on_server
+from integration.postgres import DatabaseTestCase, make_ready
 import test_recording
 import test_search
 import test_search_scope
@@ -75,17 +74,6 @@ class InterruptionTests(PostgresBotTestCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         await self.start_bot()
-
-    @contextmanager
-    def without_connections(self):
-        """End all connections to the database, and refuse new ones while the block runs."""
-        name = conninfo_to_dict(self.uri)["dbname"]
-        on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS false")
-        try:
-            on_server("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s", name)
-            yield
-        finally:
-            on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS true")
 
     @contextmanager
     def message_being_saved(self):

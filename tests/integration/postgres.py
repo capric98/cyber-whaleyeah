@@ -1,12 +1,13 @@
 """Fresh databases for the tests."""
 
 import asyncio
+from contextlib import contextmanager
 import os
 from secrets import token_hex
 import unittest
 
 import psycopg
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 from whaleyeah.storage.status import only_tool, permit_start
 
@@ -59,3 +60,30 @@ class DatabaseTestCase(unittest.IsolatedAsyncioTestCase):
             SELECT {expression} FROM pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'
         """)
+
+    @contextmanager
+    def without_connections(self):
+        """End all connections to the database, and refuse new ones while the block runs."""
+        name = conninfo_to_dict(self.uri)["dbname"]
+        on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS false")
+        try:
+            on_server("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s", name)
+            yield
+        finally:
+            on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS true")
+
+    @contextmanager
+    def refusing_changes(self, table):
+        """Let every change of a table fail while the block runs, as if the disk were full. It can still be read."""
+        self.query("""
+            CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql
+            AS $$ BEGIN RAISE SQLSTATE '53100'; END $$
+        """)
+        self.query(f"""
+            CREATE TRIGGER refuse BEFORE INSERT OR UPDATE OR DELETE OR TRUNCATE ON {table}
+            EXECUTE FUNCTION refuse()
+        """)
+        try:
+            yield
+        finally:
+            self.query("DROP FUNCTION refuse CASCADE")

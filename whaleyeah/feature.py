@@ -73,7 +73,7 @@ class Services:
     delivery: Delivery
     administrators: Administrators
     http: httpx.AsyncClient  # Pass headers and a time limit with each request.
-    database: Database  # for the module of a feature that contains its SQL
+    database: Database  # for State, or for the module of a feature that contains its SQL
     redact: Redactor  # for error texts that go to a chat
     paste_url: str  # the service for very long texts; empty: send a file instead
     job_queue: JobQueue[Any]  # to do something once, later
