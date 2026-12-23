@@ -10,6 +10,7 @@ from telegram import Message
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
+from fake_clock import InstantLoop
 from fake_telegram import GROUP, FakeTelegram, flood, message
 from whaleyeah.tg import delivery
 from whaleyeah.tg.delivery import Delivery, ReplyUndeliverable, retry_after_seconds
@@ -24,6 +25,8 @@ class MessageGapTests(unittest.TestCase):
 
 
 class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = InstantLoop
+
     async def asyncSetUp(self):
         self.enterContext(patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0))
         self.delivery = Delivery(SimpleNamespace())
@@ -288,7 +291,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([name for name, _ in sent], [0, 1, 2, 3])
         self.assertGreaterEqual(sent[0][1] - paused_at, 0.1 - 0.01)
         for (_, earlier), (_, later) in zip(sent, sent[1:]):
-            self.assertGreaterEqual(later - earlier, gap * 0.95)
+            self.assertGreaterEqual(later, earlier + gap)
 
     async def test_reply_that_cannot_arrive_is_logged_and_others_fail(self):
         message = SimpleNamespace(chat_id=1, reply_text=AsyncMock(return_value="reply"))
@@ -306,6 +309,8 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class NotificationTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = InstantLoop
+
     async def asyncSetUp(self):
         self.telegram = FakeTelegram()
         self.delivery = Delivery(await self.telegram.make_bot())

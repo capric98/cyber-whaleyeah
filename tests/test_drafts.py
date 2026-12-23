@@ -1,13 +1,13 @@
 """Rich message drafts stay within Telegram's per-chat flood limits."""
 
 import asyncio
-import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
 from telegram.error import BadRequest, ChatMigrated, Forbidden, InvalidToken, NetworkError, RetryAfter
 
+from fake_clock import InstantLoop
 from fake_telegram import flood
 from whaleyeah.tg import drafts
 from whaleyeah.tg.delivery import Delivery, ReplyUndeliverable
@@ -24,6 +24,8 @@ class DraftIntervalTests(unittest.TestCase):
 
 
 class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
+    loop_factory = InstantLoop
+
     async def asyncSetUp(self):
         self.calls = []
         self.send = AsyncMock(return_value=True)
@@ -53,7 +55,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
     def assert_calls_apart(self, interval):
         times = [at for _, _, at in self.calls]
         for earlier, later in zip(times, times[1:]):
-            self.assertGreaterEqual(later - earlier, interval * 0.95)
+            self.assertGreaterEqual(later, earlier + interval)
 
     async def test_text_is_coalesced_until_the_interval_and_then_flushed(self):
         async with RichDraftStream(self.delivery, chat_id=1, draft_id=2, interval=0.2) as stream:
@@ -152,7 +154,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.sent(), ["one", "two"])
         flooded = next(index for index, (kind, _, _) in enumerate(self.calls) if kind == "draft")
         flooded_at = self.calls[flooded][2]
-        self.assertTrue(all(at - flooded_at >= 0.3 for _, _, at in self.calls[flooded + 1:]))
+        self.assertTrue(all(at >= flooded_at + 0.3 for _, _, at in self.calls[flooded + 1:]))
 
     async def test_unsupported_chat_stops_drafts_but_keeps_typing(self):
         self.send.side_effect = RuntimeError("Textdraft_peer_invalid")
@@ -426,7 +428,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             # A pause ending just in time, but a stalled event loop resuming too late.
             self.delivery = Delivery(SimpleNamespace())
             self.delivery.pause(1, flood(0.04))
-            loop.call_later(0.035, time.sleep, 0.05)
+            loop.call_later(0.035, loop.stall, 0.05)
             async with RichDraftStream(self.delivery, chat_id=1, draft_id=4, send_typing=self.record_typing) as stream:
                 self.assertTrue(stream.undeliverable)
             self.typing.assert_not_awaited()
