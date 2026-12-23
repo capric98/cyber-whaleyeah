@@ -200,7 +200,7 @@ async def _compare(tables: Tables, expectation: Expectation, used: UsedTables | 
                 state = state._replace(revision=0)
             if wanted and state == wanted.state:
                 matching += 1
-            elif wanted and wanted.recent and not final:
+            elif wanted and wanted.recent and not final and _is_older(state, wanted.state):
                 since_the_copy.add(message_id)
             elif not (used and used.explain(chat, message_id, state, wanted, exported=exported)):
                 for difference in _differences(state, wanted):
@@ -234,6 +234,13 @@ def _say_expectation(expectation: Expectation) -> None:
     say(f"So the tables should have {recorded + exported:,} messages: {recorded:,} as recorded, {exported:,} as exported.")
     if not_exported:
         say(f"{len(not_exported):,} recorded messages are not in the export. They were deleted, or it is not complete: {not_exported}")
+
+
+def _is_older(state: State, wanted: State) -> bool:
+    """Whether the text or the original is from an older version. What is not older has to be right."""
+    return state.rank < wanted.rank or (
+        state.original_rank < wanted.original_rank and state.with_original_of(wanted) == wanted
+    )
 
 
 def _differences(state: State, wanted: Wanted | None) -> list[str]:

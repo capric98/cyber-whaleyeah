@@ -313,6 +313,30 @@ class OldBotTests(VerifyTestCase):
         self.assertFalse(await self.verify())
         self.assert_reported("- 1 messages have another text: 1")
 
+    async def test_later_documents_excuse_only_older_versions(self):
+        self.mongodb.clock = datetime.now(UTC) + timedelta(seconds=5)
+        await self.move()  # All documents count as recorded since the copy, although the tables have them.
+        self.assertTrue(await self.verify())
+        # Of the text the export has the best version, so only the original is older in the tables now.
+        self.mongodb.insert(recorded("edit", update_id=20, message_id=4, kind="edited_message", edit_date=1600000001))
+        self.assertTrue(await self.verify())
+        self.assert_reported("1 were recorded since the copy, and are missing or older in the tables: 4")
+        for change, reason in (
+            ("messages SET text = 'x' WHERE message_id = 1", "- 1 messages have another text: 1"),
+            ("messages SET text = 'x' WHERE message_id = 4", "- 1 messages have another text: 4"),
+            ("messages SET edited_at = now() WHERE message_id = 1", "- 1 messages have a newer version than they should: 1"),
+            ("message_originals SET data = '{}' WHERE message_id = 1", "- 1 messages have another original: 1"),
+        ):
+            with self.subTest(change):
+                table = change.partition(" ")[0]
+                self.query(f"CREATE TABLE before AS SELECT * FROM {table}")
+                self.query(f"UPDATE {change}")
+                self.assertFalse(await self.verify())
+                self.assert_reported(reason)
+                columns = "text = b.text, edited_at = b.edited_at" if table == "messages" else "data = b.data"
+                self.query(f"UPDATE {table} AS m SET {columns} FROM before AS b WHERE m.message_id = b.message_id")
+                self.query("DROP TABLE before")
+
     async def test_final_check(self):
         await self.record_later()
         self.assertFalse(await self.verify(final=True))
