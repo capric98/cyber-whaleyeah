@@ -225,6 +225,27 @@ class ConnectionTests(DatabaseTestCase):
                     await connection.execute("SELECT 1")
             self.assertTrue(before.isdisjoint(await self.borrow_all(database)))
 
+    async def test_request_waits_longer_than_the_pool_tries_to_connect(self):
+        async def use():
+            async with database.connection(limit=30) as connection:
+                await connection.execute("SELECT 1")
+
+        name = conninfo_to_dict(self.uri)["dbname"]
+        with patch(f"{MODULE}.DEFAULT_LIMIT", 1):
+            database = Database(self.uri)
+        async with database:
+            await self.borrow_all(database)
+            on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS false")
+            on_server("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s", name)
+            with self.assertLogs("psycopg.pool", "WARNING") as logs:
+                waiting = asyncio.create_task(use())
+                async with asyncio.timeout(20):
+                    # Five connections were lost, and the request itself can make the pool try once more.
+                    while sum("reconnection attempt" in line for line in logs.output) < 7:
+                        await asyncio.sleep(0.05)
+                on_server(f"ALTER DATABASE {name} ALLOW_CONNECTIONS true")
+                await waiting
+
 
 class PasswordTests(DatabaseTestCase):
     """The role of these tests may do nothing but log in and use its own database, which is also enough for the bot."""

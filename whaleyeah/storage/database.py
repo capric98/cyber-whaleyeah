@@ -42,6 +42,7 @@ class Database:
             self._address, name="database", open=False, min_size=1, max_size=5, check=self._check,
             timeout=math.inf,  # connection() has a limit
             reconnect_timeout=DEFAULT_LIMIT,  # then the next request tries again at once, instead of after minutes
+            reconnect_failed=self._reconnect_failed,
         )
 
     async def __aenter__(self) -> Self:
@@ -106,6 +107,11 @@ class Database:
             # pauses in between, so let it look at all of them now.
             await self._pool.check()
             raise
+
+    async def _reconnect_failed(self, pool: AsyncConnectionPool) -> None:
+        """Called by the pool when it stops trying to connect. Only a new request would let it try again."""
+        if pool.get_stats()["requests_waiting"]:
+            await pool.check()
 
 
 def describe(error: Exception) -> str:
