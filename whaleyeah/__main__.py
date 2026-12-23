@@ -27,7 +27,7 @@ def main(arguments: Sequence[str] | None = None) -> None:
     importer = commands.add_parser(
         "import-history", help="add the messages of a Telegram Desktop export to the history in PostgreSQL",
         description="Add the messages of a Telegram Desktop export to the history in PostgreSQL. The file has to be the export of "
-        "the configured supergroup in the format JSON. The bot may run meanwhile. After an interruption, run the command again.",
+        "a configured supergroup in the format JSON. The bot may run meanwhile. After an interruption, run the command again.",
     )
     importer.add_argument("file", metavar="FILE", help="the export, usually named result.json")
     importer.add_argument(
