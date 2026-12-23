@@ -1,6 +1,10 @@
 """What a feature provides and what it gets, and which feature serves which entry of the configuration.
 
-A feature is a module below ``features`` with a line in ``PLUGINS`` or ``JOBS``. It has these two names:
+A feature is a module below ``features`` with a line in ``PLUGINS`` or ``JOBS``. This one repeats what follows /echo:
+
+    from ..config import CommandName, FeatureSettings
+    from ..feature import Feature, Services
+    from ..tg.commands import Call, Command
 
     class Settings(FeatureSettings):
         command: CommandName = "echo"
@@ -11,7 +15,8 @@ A feature is a module below ``features`` with a line in ``PLUGINS`` or ``JOBS``.
 
         return Feature(commands=(Command(settings.command, echo),))
 
-``create`` runs once, before the bot receives updates. If it fails, the bot goes on without the feature.
+``Settings`` describes the entry in the configuration and finds the mistakes in it. ``create`` runs once, before the bot
+receives updates. If it fails, the bot goes on without the feature.
 """
 
 import inspect

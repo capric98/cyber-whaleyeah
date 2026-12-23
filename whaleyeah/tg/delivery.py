@@ -1,3 +1,8 @@
+"""Sending messages within Telegram's flood limits.
+
+Features use ``Delivery``, at the end. The rest serves it and the draft streams in ``drafts.py``.
+"""
+
 import asyncio
 import contextlib
 import logging
