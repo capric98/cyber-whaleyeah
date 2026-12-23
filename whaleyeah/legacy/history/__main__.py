@@ -92,27 +92,27 @@ def main(arguments: Sequence[str] | None = None) -> None:
 
 async def run_inspect(settings: Settings, options: argparse.Namespace, commands: Collection[str | NON_ASCII]) -> bool:
     async with open_source(settings, options) as source:
-        return await inspect(source, chats=[settings.database.group_id], commands=commands, own_id=own_id(settings))
+        return await inspect(source, chats=settings.database.group_ids, commands=commands, own_id=own_id(settings))
 
 
 async def run_copy(settings: Settings, options: argparse.Namespace, commands: Collection[str | NON_ASCII]) -> bool:
     rule = CommandRule(commands, None)  # The configuration does not tell the name of the bot, so commands for any bot count.
     async with open_source(settings, options) as source, history_database(settings, options.to) as database:
-        return await copy(source, database, chats=[settings.database.group_id], commands=rule)
+        return await copy(source, database, chats=settings.database.group_ids, commands=rule)
 
 
 async def run_verify(settings: Settings, options: argparse.Namespace, commands: Collection[str | NON_ASCII]) -> bool:
     bots = [own_id(settings), *options.skip_sender]
     async with open_source(settings, options) as source, history_database(settings, options.to) as database:
         return await verify(
-            source, database, options.export, chats=[settings.database.group_id], commands=commands, bots=bots,
+            source, database, options.export, chats=settings.database.group_ids, commands=commands, bots=bots,
             final=options.final, accepted=options.unreadable,
         )
 
 
 async def run_compare(settings: Settings, options: argparse.Namespace) -> bool:
     async with open_source(settings, options) as source, history_database(settings, options.to) as database:
-        return await compare(source, database, options.queries, chats=[settings.database.group_id])
+        return await compare(source, database, options.queries, chats=settings.database.group_ids)
 
 
 def open_source(settings: Settings, options: argparse.Namespace) -> AbstractAsyncContextManager[OldHistory]:

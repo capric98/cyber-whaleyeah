@@ -265,6 +265,20 @@ class CommandTests(ImportTestCase):
         self.assertRegex(output, r"(?s)^Import 1 for the chat -1001145141919:\nThe export contains 7 messages:.*Finished after \d+ s\.\n$")
         self.assertEqual(self.stored(), [(-1, "early"), (1, "hello")])
 
+    async def test_exports_of_several_chats(self):
+        chats = {"IWAKU_GROUP_ID": [GROUP_ID, -1002]}
+        for chat_id, text in ((GROUP_ID, "one"), (-1002, "two"), (-1002, "two again")):
+            write_export(self.path, [exported(-1, f"early {text}"), exported(1, text)], chat_id=chat_id)
+            code, output = await self.run_command("--to", self.uri, "--complete", database=chats)
+            self.assertEqual(code, 0, output)
+        self.assertEqual(self.stored("chat_id, message_id, text"), [
+            (GROUP_ID, -1, "early one"), (GROUP_ID, 1, "one"), (-1002, -1, "early two again"), (-1002, 1, "two again"),
+        ])
+        write_export(self.path, [exported(1, "three")], chat_id=-1003)
+        code, output = await self.run_command("--to", self.uri, database=chats)
+        self.assertEqual(code, 1)
+        self.assertIn(f"This is an export of the chat -1003, but the configuration names {GROUP_ID}, -1002.", output)
+
     async def test_database_of_the_configuration(self):
         write_export(self.path, [exported(-1, "early"), exported(1, "hello")])
         code, _ = await self.run_command(database={"uri": self.uri})

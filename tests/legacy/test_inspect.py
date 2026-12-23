@@ -62,6 +62,17 @@ class InspectTests(unittest.TestCase):
             "2 to be copied",
         ])
 
+    def test_several_chats(self):
+        self.mongodb.insert(*[
+            recorded("hello", update_id=1, message_id=1, chat={"id": chat, "type": "supergroup", "title": "x"})
+            for chat in (-1002, -1002, -1003, -1004)
+        ])
+        report = self.inspect(database={"uri": ADDRESS, "IWAKU_GROUP_ID": [-1002, -1003]})
+        self.assertEqual(report[1:], [
+            "Recorded, by chat:", "2 -1002", "1 -1003", "1 -1004", "Of these, in the configured chats:", "3 to be copied",
+            "Defects that the copy repairs:", "1 are another version of a message",
+        ])
+
     def test_unreadable_documents(self):
         good = recorded("hello", update_id=1)
         self.mongodb.insert(good, good | {"json": "{"}, good | {"chat": 5}, {"strange": 1}, old_import(1, "text"))

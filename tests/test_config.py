@@ -59,7 +59,7 @@ class AcceptedTests(ConfigTestCase):
         self.assertEqual(settings.token.get_secret_value(), "114514:YYYKYY")
         self.assertEqual(settings.webhook, "https://bot.domain.io/path")
         self.assertEqual(settings.listen, ("0.0.0.0", 10000))
-        self.assertEqual(settings.database.group_id, -1001145141919810)
+        self.assertEqual(settings.database.group_ids, (-1001145141919810,))
         self.assertEqual((list(settings.plugins), list(settings.jobs)), (["saucenao", "openai"], ["bilivestalker"]))
 
     def test_only_token_and_database_are_needed(self):
@@ -82,8 +82,13 @@ class AcceptedTests(ConfigTestCase):
         )
         self.assertEqual(complaints, [])
         self.assertEqual(settings.listen.port, 10000)
-        self.assertIs(type(settings.database.group_id), int)
-        self.assertEqual(settings.database.group_id, -1001145141919)
+        self.assertEqual(settings.database.group_ids, (-1001145141919,))
+
+    def test_history_can_have_several_chats(self):
+        for group_ids, chats in [([-1001], (-1001,)), ([-1001, "-1002", -1001], (-1001, -1002))]:
+            with self.subTest(group_ids):
+                settings, complaints = self.load(database=DATABASE | {"IWAKU_GROUP_ID": group_ids})
+                self.assertEqual((settings.database.group_ids, complaints), (chats, []))
 
     def test_paste_service(self):
         for options, address in [
@@ -147,10 +152,13 @@ class RefusedTests(ConfigTestCase):
                     self.assertRegex(mistake, rf"^{key}: \S")
 
     def test_group_has_to_be_a_number(self):
-        for group_id in ["@my_group", "", "-1001145141919.0", -1001145141919.5, True, None, [-1001145141919]]:
-            with self.subTest(group_id=group_id):
-                [mistake] = self.mistakes(database=DATABASE | {"IWAKU_GROUP_ID": group_id})
-                self.assertEqual(mistake, "database.IWAKU_GROUP_ID: must be a numeric chat id such as -1001145141919")
+        for wrong in ["@my_group", "", "-1001145141919.0", -1001145141919.5, True, None, {}, [-1001]]:
+            for group_id in [[wrong], [-1001, wrong], *([] if wrong == [-1001] else [wrong])]:
+                with self.subTest(group_id=group_id):
+                    [mistake] = self.mistakes(database=DATABASE | {"IWAKU_GROUP_ID": group_id})
+                    self.assertEqual(mistake, "database.IWAKU_GROUP_ID: must be a numeric chat id such as -1001145141919")
+        [mistake] = self.mistakes(database=DATABASE | {"IWAKU_GROUP_ID": []})
+        self.assertEqual(mistake, "database.IWAKU_GROUP_ID: must name at least one chat, such as -1001145141919")
 
     def test_unreadable_file(self):
         self.path.write_text('{"token": "123456:fake-secret",}', encoding="utf-8")

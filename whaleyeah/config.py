@@ -38,6 +38,13 @@ def numeric_chat_id(value: object) -> int:
     return value
 
 
+def _history_chats(value: object) -> tuple[int, ...]:
+    """One chat or a list of chats, each of them once."""
+    if value == []:
+        raise ValueError("must name at least one chat, such as -1001145141919")
+    return tuple(dict.fromkeys(map(numeric_chat_id, value if isinstance(value, list) else [value])))
+
+
 def _chat_id(value: object) -> int | str:
     if isinstance(value, str) and re.fullmatch(r"@\w+", value):
         return value
@@ -136,7 +143,7 @@ class FeatureSettings(SettingsModel):
 class DatabaseSettings(SettingsModel):
     uri: SecretStr  # may contain a password
     db_name: str
-    group_id: Annotated[int, PlainValidator(numeric_chat_id), Field(alias="IWAKU_GROUP_ID")]
+    group_ids: Annotated[tuple[int, ...], PlainValidator(_history_chats), Field(alias="IWAKU_GROUP_ID")]
     use_text_search: Any = None  # a former option without effect
 
 

@@ -62,6 +62,10 @@ class SearchScopeTests(PostgresBotTestCase, test_search_scope.SearchScopeTests):
     pass
 
 
+class SeveralChatsTests(PostgresBotTestCase, test_search_scope.SeveralChatsTests):
+    pass
+
+
 class WholeBotTests(PostgresBotTestCase, test_whole_bot.WholeBotTests):
     test_every_kind_of_update_with_the_debug_plugins = None  # They have nothing to do with the history.
 

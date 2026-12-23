@@ -111,7 +111,7 @@ def read_entries(settings: Settings) -> tuple[list[Entry], list[str]]:
     entries = [
         _built_in("basics"),
         *(_read_plugin(name, values, complaints) for name, values in settings.plugins.items()),
-        _built_in("history", listed_as="iwaku", chats=(settings.database.group_id,)),
+        _built_in("history", listed_as="iwaku", chats=settings.database.group_ids),
         _built_in("megaphone"),
         *(_read_job(name, values, complaints) for name, values in settings.jobs.items()),
     ]

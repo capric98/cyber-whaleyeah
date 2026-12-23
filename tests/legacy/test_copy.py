@@ -187,8 +187,9 @@ class SimultaneousTests(MoveTestCase):
 
 class CommandTests(MoveTestCase):
     async def test_command(self):
-        def run():
-            with configured(FakeTelegram(), log, database={"uri": ADDRESS}, plugins=plugins) as config, contextlib.redirect_stdout(output):
+        def run(*other_chats):
+            database = {"uri": ADDRESS, "IWAKU_GROUP_ID": [GROUP_ID, *other_chats]}
+            with configured(FakeTelegram(), log, database=database, plugins=plugins) as config, contextlib.redirect_stdout(output):
                 try:
                     main(["copy", "--to", self.uri, "-c", str(config)])
                 except SystemExit as end:
@@ -203,3 +204,5 @@ class CommandTests(MoveTestCase):
         self.assertEqual((await asyncio.to_thread(run), log.getvalue()), (0, ""))
         self.assertRegex(output.getvalue(), r"Finished after \d+ s\.\n$")
         self.assertEqual(self.stored(), [(1, "hello")])
+        self.assertEqual((await asyncio.to_thread(run, -1002), log.getvalue()), (0, ""))
+        self.assertEqual(self.stored("chat_id, text"), [(GROUP_ID, "hello"), (-1002, "other")])

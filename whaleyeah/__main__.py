@@ -73,7 +73,7 @@ async def run_import(settings: Settings, entries: Sequence[Entry], options: argp
     async with history_database(settings, options.to) as database:
         return await import_history(
             database, options.file,
-            chats=[settings.database.group_id],
+            chats=settings.database.group_ids,
             commands=CommandRule(app.answered_commands(entries), None),
             bots=bots,
             complete=options.complete,
