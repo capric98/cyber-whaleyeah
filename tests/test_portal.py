@@ -58,6 +58,10 @@ class PortalTests(BotTestCase):
             with self.subTest(name):
                 self.assertEqual(await self.quote(**fields), [])
 
+    async def test_edited_command_is_ignored(self):
+        self.assertEqual(await self.quote(kind="edited_message", edit_date=1577900000), [])
+        self.assertEqual(self.telegram.calls, [])
+
     async def test_other_inline_bots_are_ignored(self):
         self.assertEqual(await self.quote(via_bot=OTHER_BOT), [])
         self.assertEqual(await self.send(f"/portal {GROUP_ID} 7"), [])

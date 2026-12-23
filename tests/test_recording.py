@@ -136,6 +136,19 @@ class RecordingTests(BotTestCase):
         await self.send("昨天下雨", message_id=7, kind="edited_message", edit_date=EDIT - 1)
         self.assertEqual(self.texts(), {7: "今天下雨"})
 
+    async def test_later_update_wins_if_two_edits_have_the_same_time(self):
+        for message_id, order in [(7, [101, 102]), (8, [102, 101])]:  # The bot handles updates at the same time.
+            with self.subTest(order):
+                for update_id in order:
+                    edited = message(f"第{update_id}次", message_id=message_id, edit_date=EDIT)
+                    update = Update.de_json({"update_id": update_id, "edited_message": edited}, self.application.bot)
+                    await self.application.update_queue.put(update)
+                    await self.handled()
+                version = self.stored()[-1]
+                self.assertEqual((version.message_id, version.text, version.revision), (message_id, "第102次", 102))
+                original = json.loads(version.original)
+                self.assertEqual((original["update_id"], original["edited_message"]["text"]), (102, "第102次"))
+
 
 class FailureTests(BotTestCase):
     async def asyncSetUp(self):

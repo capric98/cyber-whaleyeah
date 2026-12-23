@@ -129,6 +129,20 @@ class SearchTests(BotTestCase):
             self.assertEqual(info["title"].partition("用时")[0], title)
             await self.save(imported(number, "天气"))
 
+    async def test_telegram_shows_no_answer_from_its_cache(self):
+        """The next one who asks the same may have no right to see it."""
+        await self.save(*[imported(number, "天气") for number in range(1, 22)], imported(22, "docker"))
+        await self.search("天气")
+        [first] = self.telegram.sent("answerInlineQuery")
+        for name, words, offset, rows in [
+            ("first page", "天气", "", 21), ("following page", "天气", first["next_offset"], 1), ("nearest", "dokcer", "", 2),
+            ("nothing", "下雨", "", 1),
+        ]:
+            with self.subTest(name):
+                self.assertEqual(len(await self.search(words, offset=offset)), rows)
+                [answer] = self.telegram.sent("answerInlineQuery")
+                self.assertEqual((answer["is_personal"], answer["cache_time"]), (True, 0))
+
     async def test_offset_that_the_bot_did_not_write_is_ignored(self):
         await self.send("今天天气很好")
         for offset in [
