@@ -92,10 +92,9 @@ or 3.2 seconds in groups, which allow 20 messages a minute. On flood control,
 these answers pause in that chat for the time Telegram asks, and the final
 reply is retried after the wait. A reply that would have to wait more than a
 minute is dropped, and an answer for a chat paused that long, or one that has
-blocked or removed the bot, is not generated, or stops being generated. The
-answers to `/start` and `/help` wait their turn in the same way. Other messages,
-such as scheduled notifications, are sent directly and are not counted in these
-limits.
+blocked or removed the bot, is not generated, or stops being generated. All
+other messages, such as the answers to other commands and scheduled
+notifications, wait their turn in the same way.
 
 Use the same host account and UID/GID settings for subsequent `docker compose up`
 commands, including rebuilds. Both services run as `${MYUID:-1000}:${MYGID:-1000}`;
@@ -166,6 +165,22 @@ keys next to it are the arguments of that method. `settings` belongs to the job.
 `chat_id` is one chat or a list. Each stream is announced once in every chat. A
 chat that cannot be reached is tried again at the next check, as long as the
 stream runs. After a restart, the bot announces running streams again.
+
+`pizzint` announces when the Pentagon pizza index of www.pizzint.watch changes:
+
+```json
+"pizzint": {
+    "type": "repeating",
+    "interval": 600,
+    "settings": {"chat_id": [-1001145141919810]}
+}
+```
+
+`description` in its `settings` may be a list of other texts for the levels,
+beginning with level 1, the highest risk. They are shown as they are, without
+formatting. The first level after a start is not announced. A chat that cannot
+be reached is told at the next check, if the level still differs from the last
+one that it knows.
 
 ## Gemini
 

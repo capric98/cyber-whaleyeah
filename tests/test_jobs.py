@@ -60,8 +60,8 @@ class AnnouncementTestCase(BotTestCase):
 
     async def run_job_with_one_chat_failing_and_one_slow(self):
         """Check that the job waits for the slow chat, and return the chats that it tried."""
-        self.telegram.errors["sendMessage", CHATS[0]] = "Bad Request: chat not found"
-        answered = self.telegram.delays["sendMessage", CHATS[1]] = asyncio.Event()
+        self.telegram.errors["sendMessage", CHATS[1]] = "Bad Request: chat not found"
+        answered = self.telegram.delays["sendMessage", CHATS[0]] = asyncio.Event()
         running = asyncio.create_task(self.run_job())
         async with asyncio.timeout(5):
             while "Chat not found" not in self.log.getvalue() or len(self.telegram.sent("sendMessage")) < len(CHATS):
@@ -193,9 +193,9 @@ class BilibiliTests(AnnouncementTestCase):
         await self.start_job("bilivestalker", rooms=[12345], chat_id=CHATS)
         self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
         self.assertCountEqual(await self.run_job_with_one_chat_failing_and_one_slow(), CHATS)
-        self.assertEqual([chat for chat, _ in await self.run_job()], CHATS[:1])
+        self.assertEqual([chat for chat, _ in await self.run_job()], CHATS[1:])
         self.telegram.errors.clear()
-        self.assertEqual([chat for chat, _ in await self.run_job()], CHATS[:1])
+        self.assertEqual([chat for chat, _ in await self.run_job()], CHATS[1:])
         self.assertEqual(await self.run_job(), [])
 
     async def test_missed_announcement_is_not_made_after_the_stream(self):
@@ -248,12 +248,20 @@ class PizzaIndexTests(AnnouncementTestCase):
             with self.subTest(level=level):
                 self.assertEqual(await self.run_job_at(level), [(GROUP["id"], text)])
 
+    async def test_descriptions_are_plain_text(self):
+        await self.start_job("pizzint", chat_id=GROUP["id"], description=["**<b>1 & 2"])
+        await self.run_job_at(2)
+        [(_, text)] = await self.run_job_at(1)
+        self.assertEqual(text, "当前披萨指数：DEFCON 1\n披萨指数上升至**<b>1 & 2")
+
     async def test_failed_check_is_logged_and_changes_nothing(self):
         await self.start_job("pizzint", chat_id=[GROUP["id"]])
         await self.run_job_at(4)
         for dashboard, next_level, announcements in [
             ({"success": False, "note": "no pizza"}, 4, 0),
             ({"success": True, "note": "no level"}, 3, 1),
+            ({"success": False, "defcon_level": 1, "note": "old level"}, 3, 0),
+            ({"success": True, "defcon_level": -1, "note": "level unknown"}, 3, 0),
         ]:
             with self.subTest(dashboard):
                 self.dashboard = dashboard
@@ -261,12 +269,29 @@ class PizzaIndexTests(AnnouncementTestCase):
                 self.assertRegex(self.log.getvalue(), rf"\[WARNING\].*{dashboard["note"]}")
                 self.assertEqual(len(await self.run_job_at(next_level)), announcements)
 
-    async def test_unreachable_chat_does_not_hold_up_the_others(self):
+    async def test_unreachable_website_is_logged_and_changes_nothing(self):
+        def refuse(request):
+            raise httpx.ConnectTimeout("")
+
+        await self.start_job("pizzint", chat_id=GROUP["id"])
+        await self.run_job_at(4)
+        self.websites["www.pizzint.watch"] = refuse
+        self.assertEqual(await self.run_job(), [])
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*pizza index.*ConnectTimeout")
+        self.websites["www.pizzint.watch"] = self.answer
+        self.assertEqual(await self.run_job_at(4), [])
+
+    async def test_unreachable_chat_is_told_the_change_since_its_last_level(self):
         await self.start_job("pizzint", chat_id=CHATS)
         await self.run_job_at(4)
-        self.telegram.errors["sendMessage", CHATS[0]] = "Bad Request: chat not found"
-        self.assertIn(CHATS[1], [chat for chat, _ in await self.run_job_at(3)])
-        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*Chat not found")
+        self.dashboard = {"success": True, "defcon_level": 2}
+        self.assertCountEqual(await self.run_job_with_one_chat_failing_and_one_slow(), CHATS)
+        self.telegram.errors.clear()
+        self.assertEqual(await self.run_job_at(3), sorted([
+            (CHATS[0], "当前披萨指数：DEFCON 3\n披萨指数下降至警戒等级，可能出现紧张局势。"),  # from 2
+            (CHATS[1], "当前披萨指数：DEFCON 3\n披萨指数上升至警戒等级，可能出现紧张局势。"),  # from 4
+        ]))
+        self.assertEqual(await self.run_job_at(3), [])
 
 
 if __name__ == "__main__":

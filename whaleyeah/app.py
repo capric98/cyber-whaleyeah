@@ -16,7 +16,7 @@ from telegram.ext import Application, CallbackContext, Updater
 
 from .config import Redactor, Settings, WebhookSettings
 from .database import init_database, init_database_indexes
-from .feature import JOBS, PLUGINS, Entry, Services
+from .feature import PLUGINS, Entry, Services
 from .iwaku import iwaku_history_handler, iwaku_inline_handler, iwaku_locate_handler
 from .tg.access import Administrators
 from .tg.commands import Call, Command, CommandHandler, CommandRule
@@ -156,7 +156,7 @@ def _log_polling_error(error: TelegramError) -> None:
 
 
 def _add_legacy(application: Application, settings: Settings, services: Services) -> None:
-    """Load what is not a feature yet: ``plugins``, ``jobs`` and the history. This goes away with the last of them."""
+    """Load what is not a feature yet: ``plugins`` and the history. This goes away with the last of them."""
     def through_our_rule(handler: telegram.ext.CommandHandler) -> CommandHandler:
         async def answer(call: Call) -> None:
             update = Update(call.message.id, **{"edited_message" if call.edited else "message": call.message})
@@ -176,16 +176,6 @@ def _add_legacy(application: Application, settings: Settings, services: Services
 
     application.add_handlers([iwaku_inline_handler(), iwaku_locate_handler(), iwaku_history_handler()], ANSWERING)
     services.enabled.append("iwaku")
-
-    for name, values in settings.jobs.items():
-        if JOBS.get(name, "") is not None:
-            continue
-        try:
-            arguments = {key: value for key, value in values.items() if key not in ("type", "settings")}
-            callback = import_module(f".jobs.{name}", __package__).get_handler(values["settings"])
-            getattr(application.job_queue, f"run_{values["type"]}")(callback, **arguments)
-        except Exception as error:
-            logger.warning(f"jobs.{name}: disabled because of {type(error).__name__}: {error}")
 
 
 def _legacy_plugins(settings: Settings) -> Iterator[tuple[str, str, dict[str, Any]]]:

@@ -50,7 +50,7 @@ PLUGINS: dict[str, str | None] = {
 # The module for an entry of "jobs" with this name.
 JOBS: dict[str, str | None] = {
     "bilivestalker": "bilivestalker",
-    "pizzint": None,
+    "pizzint": "pizzint",
 }
 
 
