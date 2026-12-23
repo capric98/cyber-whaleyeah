@@ -181,7 +181,8 @@ def misspelled_chinese(piece: str) -> tuple[str, list[Keys]]:
 def misspelled_word(word: str) -> tuple[str, list[Keys]]:
     """Four letters have to be right, and so do the first character, all digits and all signs.
 
-    A word with a mistake is found only at the start of a word.
+    A word with a mistake is found only at the start of a word. A letter that is missing at the very end needs nothing
+    here, because the word as it is already finds the beginning of a longer one.
     """
     letters = len(re.findall(LETTER, word))
     if letters < 4 or len(word) > LONGEST_WORD_WITH_A_MISTAKE:
@@ -189,15 +190,14 @@ def misspelled_word(word: str) -> tuple[str, list[Keys]]:
 
     ways: list[tuple[str, Keys]] = []
     for index in range(1, len(word)):
-        head, letter, tail = word[:index], word[index], word[index + 1:]
-        if not re.prefixmatch(LETTER, letter):
-            continue
-        if letters > 4:  # the letter is wrong, or one too many
+        head, character, tail = word[:index], word[index], word[index + 1:]
+        is_letter = bool(re.prefixmatch(LETTER, character))
+        if is_letter and letters > 4:  # it is wrong, or one too many
             ways.append((f"{re.escape(head)}{LETTER}?{re.escape(tail)}", pairs(head, tail)))
-        # A letter is missing before it.
-        ways.append((f"{re.escape(head)}{LETTER}{re.escape(letter + tail)}", pairs(head, letter + tail)))
-        if re.prefixmatch(LETTER, tail) and tail[0] != letter:  # it is swapped with the next one
-            swapped = head + tail[0] + letter + tail[1:]
+        if is_letter or re.search(f"{LETTER}$", head):  # a letter is missing before it
+            ways.append((f"{re.escape(head)}{LETTER}{re.escape(character + tail)}", pairs(head, character + tail)))
+        if is_letter and re.prefixmatch(LETTER, tail) and tail[0] != character:  # it is swapped with the next one
+            swapped = head + tail[0] + character + tail[1:]
             ways.append((re.escape(swapped), pairs(swapped)))
 
     ways = [(pattern, keys) for pattern, keys in ways if keys]
