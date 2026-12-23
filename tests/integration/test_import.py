@@ -161,6 +161,19 @@ class EarlyMessageTests(ImportTestCase):
             await self.import_messages(exported(1, "late"), complete=True)
         self.assertEqual(self.stored(), [(-3, "early"), (1, "late")])
 
+    async def test_export_that_cannot_be_read_completely(self):
+        """What cannot be read may be one of the early messages, which would be gone then."""
+        await self.import_messages(exported(-3, "a"), exported(-2, "b"), complete=True)
+        for unreadable in (exported(-2, "b", from_id="userx"), exported(5, "x", from_id="bot7"), exported(-2, "b", from_id=str(2**70)),
+                           exported(-2, "b", from_id=f"user{2**70}")):  # PostgreSQL refuses the last one.
+            with self.subTest(unreadable["from_id"]):
+                with self.assertRaisesRegex(Problem, f"2 messages .* cannot be read: message {unreadable["id"]}. They stay"):
+                    await self.import_messages(exported(-3, "new"), unreadable, exported(1, "late"), complete=True)
+                self.assertEqual(self.stored(), [(-3, "a"), (-2, "b"), (1, "late")])
+        self.query("DELETE FROM messages WHERE message_id < 0")  # Nothing can be lost now.
+        await self.import_messages(exported(-3, "new"), unreadable, complete=True)
+        self.assertEqual(self.stored(), [(-3, "new"), (1, "late")])
+
     async def test_interrupted_import(self):
         old = [exported(-number, "old") for number in (3, 2)]
         new = [*[exported(-number, "new") for number in (40, 30, 20)], *[exported(number, "new") for number in range(1, 30)]]

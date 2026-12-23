@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from psycopg.errors import ReadOnlySqlTransaction
 
-from fake_export import GROUP_ID, edited, exported, service, write_export
+from fake_export import GROUP_ID, exported, service, write_export
 from fake_server import configured
 from fake_telegram import BOT_ID, MEMBER, FakeTelegram
 from integration.postgres import make_ready

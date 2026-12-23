@@ -79,7 +79,7 @@ class ExportedTests(unittest.TestCase):
         for reason, sent in {
             "no message, or one that Telegram Desktop does not know": service(1),
             "forwarded": exported(1, "x", forwarded_from=None), "sent through an inline bot": exported(1, "x", via_bot="@gif"),
-            "not sent by a person": exported(1, "x", from_id="channel5"), "with rich content": exported(1, ..., rich_message={}),
+            "not sent by a person": exported(1, "x", from_id="chat5"), "with rich content": exported(1, ..., rich_message={}),
             "a command, or without text": exported(1, marked("/help@any_bot", " me")),
         }.items():
             with self.subTest(reason):
@@ -87,7 +87,7 @@ class ExportedTests(unittest.TestCase):
         self.assertEqual(read_exported(exported(1, "x", from_id=f"user{BOT_ID}"), GROUP_ID, COMMANDS, [BOT_ID]), "not sent by a person")
 
     def test_unexpected_shapes(self):
-        for fields in ({"type": "news"}, {"from_id": ...}, {"date_unixtime": ...}, {"text": [5]}, {"id": "1"}, {"id": 1.5}, {"id": True}):
+        for fields in ({"type": "news"}, {"from_id": ...}, {"from_id": "userx"}, {"from_id": "bot7"}, {"from_id": "user5 "}, {"from_id": "channel"}, {"date_unixtime": ...}, {"text": [5]}, {"id": "1"}, {"id": 1.5}, {"id": True}):
             with self.subTest(fields), self.assertRaises((ValueError, KeyError, TypeError)):
                 read_exported(exported(1, "x", **fields) if "id" not in fields else exported(1, "x") | fields, GROUP_ID, COMMANDS, [])
 
@@ -156,7 +156,7 @@ class AgreementTests(unittest.TestCase):
                 text = [{"type": "bold", "text": text}, self.random.choice(["", " x"])]
             sent = exported(number, text, **self.sometimes(
                 photo="x", file="x", media_type=kinds, poll={}, forwarded_from=None, via_bot="x", edited_unixtime=["1600000000"],
-                rich_message={}, from_id=["user5", "channel5", f"user{BOT_ID}"], type=["service", "unsupported"],
+                rich_message={}, from_id=["user5", "channel5", "chat5", f"user{BOT_ID}"], type=["service", "unsupported"],
                 location_information={}, paid_stars_amount=5,
             ) | {"from": self.random.choice(["Name", None, "a\0", "\0"])})
             version = from_export(sent, GROUP_ID, 9, RULE, [BOT_ID])

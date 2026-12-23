@@ -4,6 +4,7 @@
 version to store, or the reason why the message is left out, which ``_text_to_store`` decides for both.
 """
 
+import re
 from collections.abc import Collection
 from datetime import UTC, datetime
 from enum import Enum
@@ -77,7 +78,11 @@ def from_export(
         case _:
             raise ValueError("unknown type of message")
 
-    sender = message["from_id"]  # "user43", or "channel1145141919" for a channel or the group itself
+    # "user43", or "channel1145141919" for a channel or the group itself
+    sender = re.fullmatch(r"(user|chat|channel)(\d+)", message["from_id"])
+    if sender is None:
+        raise ValueError("unknown kind of sender")
+    sender_id = int(sender[2])
     rich = "rich_message" in message  # It then takes the place of the text.
     content, mark = ("", "") if rich else _exported_text(message["text"])
     kind = _kind_from_export(message)
@@ -87,7 +92,7 @@ def from_export(
         edited=edited,
         forwarded="forwarded_from" in message,  # null if the name is unknown
         inline="via_bot" in message,
-        by_person=sender.startswith("user") and int(sender.removeprefix("user")) not in bots,
+        by_person=sender[1] == "user" and sender_id not in bots,
         rich=rich,
         is_command=commands.match(content, mark, only_marked=kind != "text") is not None,
     )
@@ -95,7 +100,7 @@ def from_export(
         return text
     return Version(
         chat_id=chat_id, message_id=_whole_number(message["id"]),
-        sender_id=int(sender.removeprefix("user")), sender_name=message.get("from") or NO_NAME,
+        sender_id=sender_id, sender_name=message.get("from") or NO_NAME,
         sent_at=_time(message["date_unixtime"]), edited_at=_time(message["edited_unixtime"]) if edited else None,
         recorded=False, revision=revision,
         kind=kind, text=text,

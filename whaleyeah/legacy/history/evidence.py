@@ -117,8 +117,10 @@ def read_exported(
         return "forwarded"
     if "via_bot" in message:
         return "sent through an inline bot"
-    person = re.fullmatch(r"user(\d+)", message["from_id"])
-    if not person or int(person[1]) in bots:
+    sender = re.fullmatch(r"(user|channel|chat)(\d+)", message["from_id"])
+    if not sender:
+        raise ValueError
+    if sender[1] != "user" or int(sender[2]) in bots:
         return "not sent by a person"
     if "rich_message" in message:
         return "with rich content"
@@ -144,7 +146,7 @@ def read_exported(
         return "a command, or without text"
     return Seen(
         chat=chat, id=_number(message["id"]), edited=float(message.get("edited_unixtime", -math.inf)), recorded=False, revision=0,
-        sent=float(message["date_unixtime"]), sender=int(person[1]), name=_storable(message.get("from") or NOBODY),
+        sent=float(message["date_unixtime"]), sender=int(sender[2]), name=_storable(message.get("from") or NOBODY),
         kind=kind, text=text,
     )
 

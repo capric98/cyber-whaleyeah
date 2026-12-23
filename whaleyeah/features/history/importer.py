@@ -73,10 +73,12 @@ async def _import(
                     early.left_out[LeftOut.EARLY] += sum(version.message_id < 0 for version in versions)
                 else:
                     await early.save(save_early, [version for version in versions if version.message_id < 0])
-            if replaced and not early.total:
+            unreadable = ", ".join([str(ids) for ids in (tally.unreadable, early.unreadable) if ids])
+            if replaced and (unreadable or not early.total):
+                reason = f"it has some that cannot be read: {unreadable}" if unreadable else "it has none, so it is not complete"
                 raise Problem(
-                    f"{replaced:,} messages from before the group became a supergroup are stored, but the export has none, so "
-                    "it is not complete. These messages stay, the others have been imported. Run the import without --complete."
+                    f"{replaced:,} messages from before the group became a supergroup are stored. This export cannot replace them, "
+                    f"because {reason}. They stay, and the others have been imported. Run the import without --complete."
                 )
 
         if not tally.total + early.total:
