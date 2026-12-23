@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable, Iterator
 from os import PathLike
 from typing import Annotated, Any, NamedTuple
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, unquote_plus, urlsplit
 
 from humanfriendly import InvalidSize, parse_size
 from pydantic import (
@@ -238,7 +238,7 @@ def _passwords(address: str) -> list[str]:
         password = urlsplit(address).password or ""
     except ValueError:
         return [address]
-    return [password, unquote(password)]
+    return [password, unquote(password), unquote_plus(password)]  # PyMongo uses the last form.
 
 
 def _secrets(value: object) -> Iterator[str]:

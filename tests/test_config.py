@@ -260,6 +260,7 @@ class RedactorTests(ConfigTestCase):
     def test_password_of_the_database(self):
         for address, text, redacted in [
             ("mongodb://me:pass%40word@host,other/?a=b", "me pass%40word pass@word host", "me *********** ********* host"),
+            ("mongodb://me:pass+word%21@host/", "pass+word%21 pass+word! pass word!", "************ ********** **********"),
             ("mongodb://me@host/", "me host", "me host"),
             ("mongodb://[me:password@host", "mongodb://[me:password@host", "*" * 27),  # is no address
         ]:
