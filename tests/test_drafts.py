@@ -404,7 +404,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         async def slow():
             await asyncio.sleep(0.3)
 
-        with patch("whaleyeah.tg.drafts.FLOOD_MAX_DELAY", 0.05):
+        with patch("whaleyeah.tg.drafts.FLOOD_MAX_DELAY", 0.05), patch("whaleyeah.tg.delivery.FLOOD_MAX_DELAY", 0.05):
             ahead = asyncio.create_task(retry_on_flood(slow, chat_id=1))
             await asyncio.sleep(0)
             started = loop.time()
@@ -431,6 +431,14 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             async with RichDraftStream(self.bot, chat_id=1, draft_id=4, send_typing=self.record_typing) as stream:
                 self.assertTrue(stream.undeliverable)
             self.typing.assert_not_awaited()
+
+            # The same limit holds for a stream that is already open.
+            delivery.chat_gates.clear()
+            async with RichDraftStream(self.bot, chat_id=1, draft_id=5) as stream:
+                pause_chat(1, flood(0.04))
+                self.assertFalse(stream.undeliverable)
+                pause_chat(1, flood(0.1))
+                self.assertTrue(stream.undeliverable)
 
     async def test_group_streams_send_typing_but_no_drafts(self):
         async with RichDraftStream(
