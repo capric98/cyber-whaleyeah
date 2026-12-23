@@ -61,7 +61,7 @@ async def _may_locate(bot, msg: Message) -> bool:
     return msg.from_user is not None and await _has_iwaku_privilege(bot, msg.from_user.id)
 
 def iwaku_history_handler() -> MessageHandler:
-    jieba.setLogLevel(logger.getEffectiveLevel())
+    jieba.setLogLevel(logging.INFO)
     return MessageHandler(filters=None, callback=_iwaku_history_callback)
 def iwaku_inline_handler() -> InlineQueryHandler:
     return InlineQueryHandler(callback=_iwaku_inline_callback)

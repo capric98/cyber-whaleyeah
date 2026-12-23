@@ -21,6 +21,10 @@ level or in `database` it does not start, and names all such mistakes at once.
 and `database.use_text_search` no longer have any effect. Keys that start with
 `↓` are notes for the reader.
 
+`log_level` applies to the bot itself. Libraries log nothing below `info`,
+because their debug lines contain messages and prompts. Secrets from the
+configuration appear as stars in the log.
+
 With `webhook` in the configuration, `secret` is mandatory: Telegram sends it
 with every update, and the bot rejects requests without it as forged. Generate
 one with `openssl rand -hex 32`. Telegram allows 1 to 256 characters out of

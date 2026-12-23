@@ -1,15 +1,20 @@
 """Check which configurations are accepted, and what is said about the others."""
 
+import contextlib
+import io
 import json
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated
 import unittest
+from unittest.mock import patch
 
 from pydantic import BeforeValidator, SecretStr
 
-from whaleyeah.config import ChatId, ChatIds, FeatureSettings, SettingsModel, Size, check, load_settings
+from whaleyeah.config import (
+    ChatId, ChatIds, FeatureSettings, Redactor, SettingsModel, Size, check, load_settings, set_up_log,
+)
 
 
 SAMPLE = Path(__file__).parent.parent / "config.sample.json"
@@ -223,6 +228,90 @@ class FeatureSettingsTests(unittest.TestCase):
             Settings(api_key="x", options="sk-secret-1", unknown="sk-secret-2")
         self.assertIn("options", str(raised.exception))
         self.assertNotIn("sk-secret", str(raised.exception))
+
+
+class Login(SettingsModel):
+    name: str
+    password: SecretStr
+
+
+class SecretSettings(FeatureSettings):
+    api_key: SecretStr = SecretStr("")
+    endpoint: str = "https://example.com"
+    logins: list[Login] = []
+    headers: dict[str, SecretStr] = {}
+
+
+class RedactorTests(ConfigTestCase):
+    def test_token_behind_the_colon(self):
+        self.assertEqual(Redactor(self.load()[0])("bot123456:fake-secret/x"), "bot123456:***********/x")
+        self.assertEqual(Redactor(self.load(token="fake-secret")[0])("botfake-secret/x"), "bot***********/x")
+
+    def test_secret_of_a_webhook_only(self):
+        self.assertEqual(Redactor(self.load(**WEBHOOK)[0])("webhook-password"), "*" * 16)
+        self.assertEqual(Redactor(self.load(secret="webhook-password")[0])("webhook-password"), "webhook-password")
+
+    def test_password_of_the_database(self):
+        for address, text, redacted in [
+            ("mongodb://me:pass%40word@host,other/?a=b", "me pass%40word pass@word host", "me *********** ********* host"),
+            ("mongodb://me@host/", "me host", "me host"),
+            ("mongodb://[me:password@host", "mongodb://[me:password@host", "*" * 27),  # is no address
+        ]:
+            with self.subTest(address):
+                redact = Redactor(self.load(database=DATABASE | {"uri": address})[0])
+                self.assertEqual(redact(text), redacted)
+
+    def test_secrets_of_features(self):
+        features = [
+            SecretSettings(api_key="sk-1", logins=[{"name": "me", "password": "word"}]),
+            SecretSettings(headers={"Authorization": "sk-1-long"}),
+            SecretSettings(),
+        ]
+        redact = Redactor(self.load()[0], features)
+        self.assertEqual(redact("me word https://example.com Authorization"), "me **** https://example.com Authorization")
+        self.assertEqual(redact("sk-1 sk-1-long"), "**** *********")  # not "****-long"
+
+    def test_text_of_an_exception(self):
+        self.assertEqual(Redactor(self.load()[0])(ValueError("fake-secret 7")), "*********** 7")
+
+
+class LogTests(ConfigTestCase):
+    @contextlib.contextmanager
+    def log(self, level):
+        """Set the log up, and give what goes to stderr."""
+        loggers = [logging.getLogger(name) for name in [None, "whaleyeah", "httpx", "httpx2"]]
+        before = [logger.level for logger in loggers]
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), patch.object(logging.getLogger(), "handlers", []):
+            try:
+                set_up_log(level, Redactor(self.load()[0]))
+                yield stderr
+            finally:
+                for logger, level_before in zip(loggers, before, strict=True):
+                    logger.setLevel(level_before)
+
+    def test_the_level_is_that_of_the_program(self):
+        for level, program, library, http in [
+            ("NOTSET", "DEBUG", "INFO", "WARNING"), ("DEBUG", "DEBUG", "INFO", "WARNING"), ("INFO", "INFO", "INFO", "WARNING"),
+            ("WARNING", "WARNING", "WARNING", "WARNING"), ("ERROR", "ERROR", "ERROR", "ERROR"),
+        ]:
+            with self.subTest(level), self.log(logging.getLevelNamesMapping()[level]):
+                for name, expected in {
+                    "whaleyeah.app": program, "telegram.Bot": library, "openai": library, "httpx": http, "httpx2": http,
+                }.items():
+                    self.assertEqual(logging.getLevelName(logging.getLogger(name).getEffectiveLevel()), expected, name)
+
+    def test_line_and_traceback_hide_secrets(self):
+        with self.log(logging.INFO) as stderr:
+            try:
+                raise RuntimeError("GET /bot123456:fake-secret/x")
+            except RuntimeError:
+                logging.getLogger("a.library").warning("no %s", "fake-secret", exc_info=True)
+        line, *traceback = stderr.getvalue().splitlines()
+        self.assertRegex(line, r"^\[WARNING\] \d{4}-\d\d-\d\d \d\d:\d\d:\d\d - a\.library - no \*{11}$")
+        self.assertEqual(traceback[0], "Traceback (most recent call last):")
+        self.assertEqual(traceback[-1], "RuntimeError: GET /bot123456:***********/x")
+        self.assertNotIn("fake-secret", stderr.getvalue())
 
 
 if __name__ == "__main__":

@@ -56,23 +56,23 @@ class WebhookSecretTests(unittest.TestCase):
                 database.assert_called_once()
                 load_plugin.assert_called_once()
 
-    def test_debug_log_hides_the_secret_of_a_webhook_only(self):
+    def test_log_hides_the_secret_of_a_webhook_only(self):
         def run(application, **kwargs):
             async def set_webhook():
                 bot = await FakeTelegram().make_bot()
                 await bot.set_webhook(WEBHOOK["webhook"], secret_token=kwargs.get("secret_token"))
 
             asyncio.run(set_webhook())
-            logging.getLogger("some.library").info("a chat message")
+            logging.getLogger("some.library").info(f"a chat message, {kwargs.get("secret_token")}")
 
         log = start_server(run, **WEBHOOK, secret="webhook-password", log_level="debug")
-        self.assertIn("endpoint `setWebhook` with parameters", log)
-        self.assertIn("'secret_token': '****************'", log)
+        self.assertNotIn("setWebhook", log)  # PTB logs the parameters of every call at debug level.
+        self.assertIn(" - a chat message, ****************\n", log)
         self.assertNotIn("webhook-password", log)
 
         for secret in ["", "chat", 7]:
             with self.subTest(secret=secret):
-                self.assertIn(" - a chat message\n", start_server(run, secret=secret, log_level="debug"))
+                self.assertIn(" - a chat message, None\n", start_server(run, secret=secret, log_level="debug"))
 
     def test_polling_needs_no_secret(self):
         for settings in [{}, *({"secret": secret} for secret in REFUSED)]:

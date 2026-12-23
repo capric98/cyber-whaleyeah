@@ -14,7 +14,7 @@ from openai import AsyncOpenAI
 from telegram import Message, Update
 from telegram.ext import CommandHandler, ContextTypes
 
-from whaleyeah.credentials import remove_credentials
+from whaleyeah.config import remove_credentials
 from whaleyeah.plugins.usage_hint import reply_usage_hint
 from whaleyeah.tg.access import AdminWhitelist
 from whaleyeah.tg.delivery import (

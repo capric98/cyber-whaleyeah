@@ -8,24 +8,12 @@ from telegram.ext import Application, ContextTypes
 from telegram.ext import CommandHandler
 from telegramify_markdown import markdownify
 
-from .config import Settings, WebhookSettings, load_settings
-from .credentials import remove_credentials
+from .config import Redactor, Settings, WebhookSettings, load_settings, set_up_log
 from .iwaku import iwaku_history_handler, iwaku_inline_handler, iwaku_locate_handler, iwaku_plugins_copy
 from .database import init_database, init_database_indexes
 
 
 plugins_dict = {}
-
-
-class _RedactingFormatter(logging.Formatter):
-    """Remove credentials from the finished text, tracebacks included."""
-
-    def __init__(self, *args, credentials: list[str], **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.credentials = credentials
-
-    def format(self, record: logging.LogRecord) -> str:
-        return remove_credentials(super().format(record), self.credentials)
 
 
 async def hello_world(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -44,22 +32,9 @@ def serve_config(config: PathLike) -> None:
     settings, complaints = load_settings(config)
     token = settings.token.get_secret_value()
 
-    logging.basicConfig(level=settings.log_level)
-    formatter = _RedactingFormatter(
-        "[%(levelname)s] %(asctime)s - %(name)s - %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-        # The bot id before the colon is public. Without a colon, take the whole text as secret.
-        credentials=[token.rpartition(":")[2]],
-    )
-    for handler in logging.getLogger().handlers:
-        handler.setFormatter(formatter)
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logging.getLogger("httpx2").setLevel(logging.WARNING)
+    set_up_log(settings.log_level, Redactor(settings))
     logger = logging.getLogger(__name__)
 
-    if isinstance(settings, WebhookSettings):
-        # At debug level, PTB logs the parameters of setWebhook.
-        formatter.credentials.append(settings.secret.get_secret_value())
     for complaint in complaints:
         logger.warning(complaint)
 

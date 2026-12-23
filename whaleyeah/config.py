@@ -1,10 +1,12 @@
-"""The settings in etc/config.json, checked when the program starts."""
+"""The settings in etc/config.json, checked when the program starts, and a log that hides the secrets among them."""
 
 import json
 import logging
 import re
+from collections.abc import Iterable, Iterator
 from os import PathLike
 from typing import Annotated, Any, NamedTuple
+from urllib.parse import unquote, urlsplit
 
 from humanfriendly import InvalidSize, parse_size
 from pydantic import (
@@ -184,3 +186,72 @@ def _complaint(problem: ErrorDetails, entry: str) -> str:
         # Some functions, such as int(), quote what they do not accept.
         text = "is not accepted"
     return f"{key}: {text}"
+
+
+def remove_credentials(content: str, credentials: Iterable[str]) -> str:
+    for credential in credentials:
+        content = content.replace(credential, "*" * len(credential))
+    return content
+
+
+class Redactor:
+    """Replaces secrets with stars. Every error text that goes to a chat has to pass through it; the log does so itself."""
+
+    def __init__(self, settings: Settings, features: Iterable[SettingsModel] = ()) -> None:
+        secrets = [
+            # The number of the bot before the colon is public. Without a colon, take the whole text as secret.
+            settings.token.get_secret_value().rpartition(":")[2],
+            *_passwords(settings.database.uri.get_secret_value()),
+            *_secrets(list(features)),
+        ]
+        if isinstance(settings, WebhookSettings):
+            secrets.append(settings.secret.get_secret_value())
+        # One secret may be a part of another, whose rest would stay.
+        self._secrets = sorted(secrets, key=len, reverse=True)
+
+    def __call__(self, text: object) -> str:
+        """Return the text, or that of an exception, without secrets."""
+        return remove_credentials(str(text), self._secrets)
+
+
+def _passwords(address: str) -> list[str]:
+    try:
+        password = urlsplit(address).password or ""
+    except ValueError:
+        return [address]
+    return [password, unquote(password)]
+
+
+def _secrets(value: object) -> Iterator[str]:
+    match value:
+        case SecretStr():
+            yield value.get_secret_value()
+        case BaseModel():
+            yield from _secrets(dict(value))
+        case dict():
+            yield from _secrets(list(value.values()))
+        case list() | tuple():
+            for item in value:
+                yield from _secrets(item)
+
+
+class _RedactingFormatter(logging.Formatter):
+    """Removes secrets from the finished text, tracebacks included."""
+
+    def __init__(self, redact: Redactor) -> None:
+        super().__init__("[%(levelname)s] %(asctime)s - %(name)s - %(message)s", datefmt="%Y-%m-%d %H:%M:%S")
+        self._redact = redact
+
+    def format(self, record: logging.LogRecord) -> str:
+        return self._redact(super().format(record))
+
+
+def set_up_log(level: int, redact: Redactor) -> None:
+    """Log to stderr. The level is that of the program itself, because at debug level libraries log messages and prompts."""
+    handler = logging.StreamHandler()
+    handler.setFormatter(_RedactingFormatter(redact))
+    logging.basicConfig(level=max(level, logging.INFO), handlers=[handler])
+    for library in ("httpx", "httpx2"):  # They log every request.
+        logging.getLogger(library).setLevel(max(level, logging.WARNING))
+    # The level "notset" would mean that of the libraries.
+    logging.getLogger("whaleyeah").setLevel(max(level, logging.DEBUG))
