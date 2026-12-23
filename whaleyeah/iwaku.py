@@ -3,11 +3,12 @@ import html
 import json
 import logging
 import math
+import re
 import time
 
 import jieba
 
-from telegram import Update, InlineQueryResultArticle, InputTextMessageContent, ReplyParameters
+from telegram import Message, Update, InlineQueryResultArticle, InputTextMessageContent, ReplyParameters
 from telegram.ext import MessageHandler, InlineQueryHandler, ContextTypes, filters
 from telegram.constants import ParseMode
 
@@ -18,6 +19,7 @@ from .megaphone import _megaphone_callback
 
 
 __LOCATE_COMMAND__ = "/portal"
+_LOCATE_PATTERN = re.compile(rf"{__LOCATE_COMMAND__} (-?[0-9]+) ([0-9]+)")
 
 
 SEARCH_PAGE_SIZE = 10
@@ -51,6 +53,12 @@ async def _has_iwaku_privilege(bot, user_id: int) -> bool:
     allowed = any(member.user.id == user_id for member in administrators)
     _iwaku_uid_whitelist[user_id] = (allowed, now)
     return allowed
+
+
+async def _may_locate(bot, msg: Message) -> bool:
+    # An anonymous administrator writes as the group itself, with a placeholder bot as from_user.
+    if msg.sender_chat and msg.sender_chat.id == mob.GROUP_ID: return True
+    return msg.from_user is not None and await _has_iwaku_privilege(bot, msg.from_user.id)
 
 def iwaku_history_handler() -> MessageHandler:
     jieba.setLogLevel(logger.getEffectiveLevel())
@@ -259,15 +267,14 @@ async def _iwaku_locate_callback(update: Update, context: ContextTypes.DEFAULT_T
 
     if commands[0].startswith(__LOCATE_COMMAND__):
         bot = update.get_bot()
-        # await bot.forward_message(chat_id=msg.chat_id, from_chat_id=commands[1], message_id=commands[2])
 
-        to_chat = str(msg.chat_id)
-
-        if to_chat!=str(mob.GROUP_ID):
-            if str(mob.GROUP_ID).endswith(to_chat):
-                to_chat = str(mob.GROUP_ID)
-        if str(mob.GROUP_ID).endswith(commands[1]):
-            commands[1] = str(mob.GROUP_ID)
+        # Quote only what this bot's own search offers, and only for those who may search.
+        if msg.via_bot.id != bot.id: return
+        target = _LOCATE_PATTERN.fullmatch(msg.text.strip())
+        if not target: return
+        chat_id, message_id = map(int, target.groups())
+        if chat_id not in (mob.GROUP_ID, _exported_group_id(mob.GROUP_ID)): return
+        if not await _may_locate(bot, msg): return
 
         try:
             await asyncio.gather(
@@ -276,7 +283,7 @@ async def _iwaku_locate_callback(update: Update, context: ContextTypes.DEFAULT_T
                     chat_id=msg.chat_id,
                     text=markdownify(f"^ (by [{msg.from_user.full_name}](tg://user?id={msg.from_user.id}))"),
                     parse_mode=ParseMode.MARKDOWN_V2,
-                    reply_parameters=ReplyParameters(chat_id=commands[1], message_id=commands[2])
+                    reply_parameters=ReplyParameters(chat_id=mob.GROUP_ID, message_id=message_id)
                 ),
             )
         except:
