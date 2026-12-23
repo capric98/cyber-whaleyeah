@@ -288,7 +288,7 @@ def _agrees_with_its_original(row: Full) -> bool:
         return False
     if not row.recorded:  # An import has a later edit, and the original belongs to the version before.
         return True
-    became_command = not row.text and seen.edited > -math.inf
+    became_command = not row.text and seen.edited > -math.inf and seen.text.lstrip().startswith("/")
     return (row.text == seen.text or became_command) and (
         (row.edited, row.revision, row.sent, row.sender, row.kind, row.name)
         == (seen.edited, seen.revision, seen.sent, seen.sender, seen.kind, seen.name)

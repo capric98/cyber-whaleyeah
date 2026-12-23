@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -19,6 +20,12 @@ from whaleyeah.tg.commands import NON_ASCII, CommandRule
 
 
 COMMANDS = ["help", "gemini", NON_ASCII]
+
+
+def with_sorted_ids(line):
+    """The rows come in any order, and so do the ids in a report."""
+    text, colon, ids = line.rpartition(": ")
+    return text + colon + ", ".join(sorted(ids.split(", "), key=int)) if re.fullmatch(r"-?\d+(, -?\d+)+", ids) else line
 
 
 class MoveTestCase(DatabaseTestCase):

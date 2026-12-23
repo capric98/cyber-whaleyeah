@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 from datetime import UTC, datetime, timedelta
 import io
-import re
 from unittest.mock import patch
 
 from psycopg.errors import ReadOnlySqlTransaction
@@ -13,7 +12,7 @@ from fake_export import GROUP_ID, edited, exported, service, write_export
 from fake_server import configured
 from fake_telegram import BOT_ID, FakeTelegram
 from legacy.fake_mongodb import ADDRESS, document_of, examples, old_import, recorded
-from legacy.move import MoveTestCase
+from legacy.move import MoveTestCase, with_sorted_ids
 from test_history_messages import marked
 from whaleyeah.features.history.store import HistoryStore, Version
 from whaleyeah.legacy.history import mongodb
@@ -45,12 +44,7 @@ class VerifyTestCase(MoveTestCase):
 
     def assert_reported(self, *lines):
         for line in lines:
-            self.assertIn(line, [self.with_sorted_ids(line) for line in self.report])
-
-    @staticmethod
-    def with_sorted_ids(line):
-        text, colon, ids = line.rpartition(": ")
-        return text + colon + ", ".join(sorted(ids.split(", "), key=int)) if re.fullmatch(r"[-\d, ]+", ids) else line
+            self.assertIn(line, [with_sorted_ids(line) for line in self.report])
 
 
 class DifferenceTests(VerifyTestCase):
@@ -321,16 +315,18 @@ class NewBotTests(VerifyTestCase):
         await self.used()
         for number, wrong in enumerate((
             {"text": "x"}, {"text": ""}, {"kind": "photo"}, {"sender_name": "x"}, {"sender_id": 5}, {"sent_at": datetime.now(UTC)},
-            {"original": "{}"}, {"original": recorded("live", update_id=207, message_id=37)["json"].replace('"message_id": 37', '"message_id": 5')}, {},
+            {"text": "", "edited_at": 1700000000},
+            {"original": "{}"}, {"original": recorded("live", update_id=208, message_id=38)["json"].replace('"message_id": 38', '"message_id": 5')}, {},
         )):
             await self.live(30 + number, "live", revision=200 + number, **wrong)
-        self.query("UPDATE message_originals SET revision = 5 WHERE message_id = 38")
-        await self.live(40, "right", revision=300)
+        self.query("UPDATE message_originals SET revision = 5 WHERE message_id = 39")
+        await self.live(40, "/help", revision=240, text="")  # Only an edit is stored without a text.
+        await self.live(42, "right", revision=300)
         await self.live(41, "without original", revision=301)
         self.query("DELETE FROM message_originals WHERE message_id = 41")
         self.assertFalse(await self.verify())
-        ids = ", ".join(map(str, range(30, 39)))
-        self.assert_reported(f"- 9 messages do not agree with their original: {ids}", "- 1 messages should not be there: 41")
+        ids = ", ".join(map(str, range(30, 41)))
+        self.assert_reported(f"- 11 messages do not agree with their original: {ids}", "- 1 messages should not be there: 41")
 
     async def test_earlier_import(self):
         """The first export had messages that have been deleted since, and other names."""
