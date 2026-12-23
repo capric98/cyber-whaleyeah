@@ -74,7 +74,13 @@ class Database:
         Should that connection break, the lock is gone, so changes that rely on the lock are made through it. The block
         needs time limits of its own.
         """
-        async with await AsyncConnection.connect(self._address, autocommit=True) as connection:
+        try:
+            # CONNECT_LIMIT does not cover the lookup of the host name. The pool has a limit of its own for all of this.
+            async with asyncio.timeout(DEFAULT_LIMIT):
+                connection = await AsyncConnection.connect(self._address, autocommit=True)
+        except TimeoutError:
+            raise TimeoutError(f"no connection to the database within {DEFAULT_LIMIT} seconds") from None
+        async with connection:
             try:
                 async with asyncio.timeout(LOCK_LIMIT):
                     await connection.execute("SELECT pg_advisory_lock(%s)", [LOCK_KEY])

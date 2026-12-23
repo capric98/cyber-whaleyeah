@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from secrets import token_hex
 from tempfile import TemporaryDirectory
+import threading
 from time import monotonic
 from traceback import format_exception
 from unittest.mock import patch
@@ -131,6 +132,21 @@ class LockTests(DatabaseTestCase):
                 async with Database(self.uri).lock():
                     self.fail("locked twice")
             self.assertLess(monotonic() - started, 2)
+
+    async def test_lookup_of_the_host_name_is_limited(self):
+        answer = threading.Event()
+        # The event loop waits for this thread in the end, so it has to go on after the test.
+        self.addCleanup(answer.set)
+        database = Database(make_conninfo(self.uri, host="database.invalid"))
+        with patch("socket.getaddrinfo", side_effect=lambda *_, **__: answer.wait() and []) as lookup:
+            for use in (database.lock, lambda: database):
+                started = monotonic()
+                with patch(f"{MODULE}.DEFAULT_LIMIT", 0.2):
+                    with self.assertRaisesRegex(TimeoutError, "no connection to the database within 0.2 seconds"):
+                        async with use():
+                            self.fail("connected")
+                self.assertLess(monotonic() - started, 2)
+            self.assertEqual(lookup.call_count, 2)
 
     async def test_block_works_with_the_connection_that_has_the_lock(self):
         async with Database(self.uri).lock() as connection:
