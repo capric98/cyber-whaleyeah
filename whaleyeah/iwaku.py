@@ -228,7 +228,8 @@ async def _iwaku_inline_callback(update: Update, context: ContextTypes.DEFAULT_T
                 )
             )
 
-        await update.inline_query.answer(results)
+        # Telegram must not serve these results from its cache to users who may not search.
+        await update.inline_query.answer(results, is_personal=True, cache_time=0)
 
 
 async def _iwaku_locate_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
