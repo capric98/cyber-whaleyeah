@@ -1,14 +1,18 @@
 """A real Bot that talks to a fake Bot API server instead of the network."""
 
+from datetime import timedelta
 from html import unescape
 import itertools
 import json
 import re
 from typing import Any
 from urllib.parse import unquote
+import warnings
 
 from telegram import Bot
+from telegram.error import RetryAfter
 from telegram.request import BaseRequest
+from telegram.warnings import PTBDeprecationWarning
 
 
 TOKEN = "123456:fake-secret"
@@ -39,6 +43,14 @@ def message(text: str | None = None, *, chat=GROUP, sender=ADMIN, **fields: Any)
                 {"type": "bot_command", "offset": command.start(), "length": len(command[0])} for command in commands
             ]
     return fields
+
+
+def flood(seconds):
+    """Return the error with which Telegram asks the bot to wait."""
+    with warnings.catch_warnings():
+        # PTB 22.x warns from inside RetryAfter.__init__ itself.
+        warnings.simplefilter("ignore", PTBDeprecationWarning)
+        return RetryAfter(seconds if isinstance(seconds, int) else timedelta(seconds=seconds))
 
 
 def shown(sent: dict[str, Any]) -> str:
