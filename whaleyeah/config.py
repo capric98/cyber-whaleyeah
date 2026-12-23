@@ -248,7 +248,7 @@ class Redactor:
         return remove_credentials(str(text), self._secrets)
 
 
-_SECRET_OPTION = re.compile(r"authorization|api.?key|token|secret|password|cookie|credential", re.IGNORECASE)
+_SECRET_OPTION = re.compile(r"authorization|^key$|api.?key|token|secret|password|cookie|credential", re.IGNORECASE)
 
 
 def _passwords(address: str) -> list[str]:

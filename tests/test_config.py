@@ -308,12 +308,13 @@ class RedactorTests(ConfigTestCase):
     def test_secrets_in_options_that_are_passed_on(self):
         redact = Redactor(self.load()[0], [PassingSettings(address="https://me:swordfish@host/", options={
             "extra_headers": {"Authorization": "Bearer abc-123", "X-Api-Key": "def-456", "X-Title": "whale-bot"},
+            "extra_query": {"key": "jkl-012", "keyboard": "qwertyuiop"},
             "tools": [{"server": "https://host/", "access_token": "ghi-789"}],
             "max_tokens": 1000, "api_key": "short",
         })])
         self.assertEqual(
-            redact("Bearer abc-123, def-456, whale-bot, host, me:swordfish, ghi-789, 1000, short"),
-            "Bearer *******, *******, whale-bot, host, me:*********, *******, 1000, short",
+            redact("Bearer abc-123, def-456, whale-bot, jkl-012, qwertyuiop, host, me:swordfish, ghi-789, 1000, short"),
+            "Bearer *******, *******, whale-bot, *******, qwertyuiop, host, me:*********, *******, 1000, short",
         )
 
     def test_text_of_an_exception(self):
