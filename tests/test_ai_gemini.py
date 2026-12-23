@@ -56,6 +56,11 @@ class RequestTests(AITestCase):
                         {"type": "user_input", "content": [{"type": "text", "text": "describe"}]},
                     ])
 
+    async def test_generation_config_may_be_null(self):
+        await self.start_bot(plugins={"gemini": self.services["gemini"].options | {"generation_config": None}})
+        self.assertEqual(await self.ask("/gemini hi"), ["Hello world"])
+        self.assertNotIn("generation_config", self.services["gemini"].bodies[-1])
+
     async def test_options_reach_every_request(self):
         await self.start_bot(plugins={"gemini": self.services["gemini"].options | {
             "model": "gemini-4-hydrogen", "generation_config": {"thinking_level": "high", "temperature": 1},

@@ -50,7 +50,7 @@ class ChatSettings(FeatureSettings):
     """What can be set for every service."""
 
     api_key: SecretStr
-    model: str
+    model: str | None  # null is passed on: a service may have only one
     command: CommandNames
     memory_size: int = 10  # how many answers can be continued; 0: none
     whitelist_chat: ChatIds = ()  # Their administrators may use the command.

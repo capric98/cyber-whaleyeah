@@ -22,7 +22,7 @@ TOOLS = frozenset({"google_search", "url_context", "code_execution", "google_map
 class Settings(ChatSettings):
     model: str = "gemini-3.5-flash-lite"
     command: CommandNames = ("gemini",)
-    generation_config: dict[str, Any] = {}  # passed on
+    generation_config: dict[str, Any] | None = {}  # passed on
     tools: list[str] = []
 
 

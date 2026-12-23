@@ -137,6 +137,24 @@ class OptionTests(OpenAITestCase):
                 await self.stop_bot()
                 self.assertEqual(addresses, [address])
 
+    async def test_null_as_an_option(self):
+        for option, expected in [
+            ("model", {"model": None, "stream": True}), ("stream", {"model": "test-model"}),
+            *((option, {"model": "test-model", "stream": True})
+              for option in ["base_url", "message_format", "use_responses_api"]),
+        ]:
+            with self.subTest(option):
+                service = self.services["responses" if option != "stream" else "responses_whole"]
+                self.websites["api.openai.com"] = service
+                await self.start_bot(plugins={"openai": {
+                    "api_key": KEY, "model": "test-model", "whitelist_chat": [GROUP["id"]], option: None,
+                }})
+                self.assertEqual(await self.ask("/openai hi"), ["Hello world"])
+                body = service.bodies[-1]
+                del body["input"]
+                self.assertEqual(body, expected)
+                await self.stop_bot()
+
     async def test_unknown_format_is_named(self):
         await self.start_bot(plugins={"chat": self.services["chat"].options | {"api_type": "chatty"}})
         self.assertRegex(self.log.getvalue(), r"\[WARNING\][^\n]*/chat: [^\n]*chatty")
@@ -146,10 +164,12 @@ class OptionTests(OpenAITestCase):
         self.assertRegex(self.log.getvalue(), r"\[WARNING\][^\n]*plugins\.chat: disabled because of TypeError: [^\n]*temprature")
 
     async def test_pictures_can_be_switched_off(self):
-        for option in ["enable_vision", "multimodal", "support_vision"]:
-            await self.start(**{option: False})
+        for option, off in itertools.product(["enable_vision", "multimodal", "support_vision"], [False, None]):
+            await self.start_bot(plugins={
+                name: service.options | {option: off} for name, service in self.only_openai().items()
+            })
             for name, service in self.only_openai().items():
-                with self.subTest(name, option=option):
+                with self.subTest(name, option=option, off=off):
                     service.requests.clear()
                     document = {"file_id": "a.pdf", "file_unique_id": "4", "mime_type": "application/pdf"}
                     for fields, refusal in [

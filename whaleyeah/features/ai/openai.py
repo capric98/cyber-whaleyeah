@@ -10,7 +10,7 @@ from typing import Annotated, Any
 
 import httpx2
 from openai import AsyncOpenAI
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, BeforeValidator, Field
 
 from ...feature import Feature, Services
 from ...tg.media import Attachment
@@ -21,15 +21,19 @@ from .provider import Answer, Json, Prompt, TextDelta
 logger = logging.getLogger(__name__)
 
 
+# null means off.
+type Switch = Annotated[bool, BeforeValidator(lambda value: value or False)]
+
+
 class Settings(ChatSettings):
     command: CommandNames = ("openai",)
     endpoint: Annotated[str | None, Field(validation_alias=AliasChoices("endpoint", "base_url"))] = None
     api_type: Annotated[str | None, Field(validation_alias=AliasChoices("api_type", "message_format"))] = None
     use_responses_api: bool | None = None  # counts if there is no api_type
     create_params: dict[str, Any] = {}  # passed on
-    stream: bool = True
+    stream: Switch = True
     enable_vision: Annotated[
-        bool, Field(validation_alias=AliasChoices("enable_vision", "multimodal", "support_vision")),
+        Switch, Field(validation_alias=AliasChoices("enable_vision", "multimodal", "support_vision")),
     ] = True
 
 
