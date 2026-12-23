@@ -94,7 +94,7 @@ def _author(data: dict[str, Any]) -> str:
 
 def _address(data: dict[str, Any]) -> str:
     match data:
-        case {"ext_urls": [str(address), *_]} if address:
+        case {"ext_urls": [str(address), *_]} if address.startswith(("http://", "https://")):
             return address
         case {"getchu_id": number}:
             return f"http://www.getchu.com/soft.phtml?id={number}"

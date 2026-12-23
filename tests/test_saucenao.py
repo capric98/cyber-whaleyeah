@@ -121,6 +121,9 @@ class SauceNaoTests(BotTestCase):
             ({"title": "Art", "author_name": None, "ext_urls": []}, "1. Pixiv"),
             ({"creator": [], "ext_urls": ["https://example.com/art"]}, "1. [Pixiv](https://example.com/art)"),
             ({"author_name": "", "member_name": "Painter"}, "1. Painter: Pixiv"),
+            ({"ext_urls": ["http://example.com"]}, "1. [Pixiv](http://example.com)"),
+            ({"ext_urls": ["tg://user?id=1"]}, "1. Pixiv"),  # Telegram would show a link to a user.
+            ({"ext_urls": ["httpsomething"]}, "1. Pixiv"),
             ({"company": "Studio", "getchu_id": "7"}, "1. Studio: [Pixiv](http://www.getchu.com/soft.phtml?id=7)"),
         ]:
             with self.subTest(data=data):
