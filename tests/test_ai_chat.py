@@ -491,15 +491,18 @@ class FailureTests(ChatTestCase):
         await self.start()
 
         async def break_off():
-            raise httpx2.ReadError("")
+            raise error
 
-        for name, service in self.services.items():
-            with self.subTest(name):
-                if service.streams:
-                    service.replies = [Reply(parts=["Hello", " world"], pause=break_off)]
-                    [answer] = await self.ask(f"/{name} hi")
-                    self.assertEqual(answer, "Hello\n\n❌ 生成内容时出错:\nConnection error.")
-                    await self.assert_not_remembered(name, service)
+        for error, reason in [
+            (httpx2.ReadError(""), "Connection error."), (TimeoutError(), "TimeoutError"),  # The second has no text.
+        ]:
+            for name, service in self.services.items():
+                with self.subTest(name, reason=reason):
+                    if service.streams:
+                        service.replies = [Reply(parts=["Hello", " world"], pause=break_off)]
+                        [answer] = await self.ask(f"/{name} hi")
+                        self.assertEqual(answer, f"Hello\n\n❌ 生成内容时出错:\n{reason}")
+                        await self.assert_not_remembered(name, service)
 
     async def test_empty_answer_is_reported(self):
         await self.start()
