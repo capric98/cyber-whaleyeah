@@ -161,8 +161,9 @@ class _Chat:
             self._delivery,
             chat_id=target.chat_id,
             draft_id=next(_draft_ids),
-            message_thread_id=target.message_thread_id,
-            send_typing=lambda: target.reply_chat_action("typing"),
+            # The message that is replied to does not always name its topic.
+            message_thread_id=call.message.message_thread_id,
+            send_typing=lambda: call.message.reply_chat_action("typing"),
         )
 
         async def collect() -> Answer:

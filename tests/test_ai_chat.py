@@ -74,6 +74,23 @@ class AnswerTests(ChatTestCase):
                     self.assertEqual((answer["chat_id"], answer["reply_parameters"]["message_id"]), (GROUP["id"], target))
                 self.assertEqual(self.telegram.sent("sendRichMessageDraft"), [])  # Groups have none.
 
+    async def test_preview_appears_in_the_topic_of_the_command(self):
+        await self.start()
+        for name, service in self.services.items():
+            with self.subTest(name):
+                async def until_shown():
+                    async with asyncio.timeout(5):
+                        while service.streams and not self.telegram.sent("sendRichMessageDraft"):
+                            await asyncio.sleep(0.001)
+
+                service.replies = [Reply(parts=["Hello"], pause=until_shown)]
+                await self.ask(
+                    f"/{name} hi", chat=PRIVATE_CHAT, message_thread_id=7, is_topic_message=True,
+                    reply_to_message=message("Look", chat=PRIVATE_CHAT),  # does not name the topic
+                )
+                previews = self.telegram.sent("sendChatAction") + self.telegram.sent("sendRichMessageDraft")
+                self.assertEqual({preview.get("message_thread_id") for preview in previews}, {7})
+
     async def test_simultaneous_answers_have_drafts_of_their_own(self):
         """Also if they come from different commands."""
         await self.start()
