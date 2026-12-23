@@ -38,8 +38,7 @@ from .tg.delivery import Delivery
 
 
 # The module below ``features`` for an entry of "plugins", which has this name or gives it as ``__module_name__``.
-# None: not a feature yet, see _add_legacy() in app.py.
-PLUGINS: dict[str, str | None] = {
+PLUGINS = {
     "chatterbox": "debug.chatterbox",
     "gemini": "ai.gemini",
     "inlineexample": "debug.inlineexample",
@@ -48,7 +47,7 @@ PLUGINS: dict[str, str | None] = {
     "saucenao": "saucenao",
 }
 # The module for an entry of "jobs" with this name.
-JOBS: dict[str, str | None] = {
+JOBS = {
     "bilivestalker": "bilivestalker",
     "pizzint": "pizzint",
 }
@@ -164,15 +163,13 @@ def _read_job(name: str, values: Any, complaints: list[str]) -> Entry | None:
     return Entry(key=key, module=module, settings=settings, schedule=schedule) if settings else None
 
 
-def _load(registry: dict[str, str | None], name: object, key: str, complaints: list[str]) -> ModuleType | None:
+def _load(registry: dict[str, str], name: object, key: str, complaints: list[str]) -> ModuleType | None:
     """Import a feature. Those that are not enabled are never imported: the libraries for AI services are large."""
     if not isinstance(name, str) or name not in registry:
         complaints.append(f"{key}: there is no such feature, only {", ".join(registry)}")
         return None
-    if (module := registry[name]) is None:
-        return None
     try:
-        return import_module(f".features.{module}", __package__)
+        return import_module(f".features.{registry[name]}", __package__)
     except Exception as error:
         complaints.append(f"{key}: cannot be loaded because of {type(error).__name__}: {error}")
         return None

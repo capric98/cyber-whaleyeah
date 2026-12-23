@@ -19,14 +19,14 @@ OPENAI = {"api_key": "openai-key", "model": "test-model", "whitelist_chat": [GRO
 
 class RoutingTests(BotTestCase):
     async def test_start_and_help_answer_in_every_chat(self):
-        await self.start_bot(plugins={"openai": OPENAI, "saucenao": SAUCENAO})
+        await self.start_bot(plugins={"saucenao": SAUCENAO, "openai": OPENAI})
         for chat in [GROUP, PRIVATE_CHAT]:
             with self.subTest(chat=chat["type"]):
                 [reply] = await self.send("/start", chat=chat)
                 self.assertEqual((reply["chat_id"], shown(reply)), (chat["id"], "Hello World!"))
                 [reply] = await self.send("/help", chat=chat)
                 self.assertEqual(reply["chat_id"], chat["id"])
-                self.assertRegex(shown(reply), r"(?s)^Enabled Plugins:.*\bopenai\b.*\bsaucenao\b.*\biwaku\b")
+                self.assertRegex(shown(reply), r"(?s)^Enabled Plugins:.*\bsaucenao\b.*\bopenai\b.*\biwaku\b")
 
     async def test_command_may_name_the_bot_and_use_capitals(self):
         await self.start_bot()

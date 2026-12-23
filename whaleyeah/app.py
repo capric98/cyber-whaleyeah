@@ -3,22 +3,20 @@
 import asyncio
 import logging
 import signal
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
-from importlib import import_module
 from typing import Any
 
 import httpx
-import telegram.ext
 from telegram import Update
 from telegram.error import TelegramError
-from telegram.ext import Application, CallbackContext, Updater
+from telegram.ext import Application, Updater
 
 from .config import Redactor, Settings, WebhookSettings
 from .database import init_database, init_database_indexes
-from .feature import PLUGINS, Entry, Services
+from .feature import Entry, Services
 from .tg.access import Administrators
-from .tg.commands import Call, Command, CommandHandler, CommandRule
+from .tg.commands import CommandHandler, CommandRule
 from .tg.delivery import Delivery
 
 
@@ -54,21 +52,10 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
             redact=redact,
             paste_url=settings.paste_url,
             job_queue=application.job_queue,
-            commands=CommandRule(
-                [
-                    *[*entry.settings.command_names for entry in entries],
-                    *[
-                        str(values.get("command", module.removesuffix("_compatible"))).lower()
-                        for _, module, values in _legacy_plugins(settings)
-                    ],
-                ],
-                application.bot.username,
-            ),
+            commands=CommandRule([*entry.settings.command_names for entry in entries], application.bot.username),
             enabled=[],
         )
         for entry in entries:
-            if entry.key == "history":  # This follows all entries of "plugins".
-                _add_legacy(application, settings, services)
             await add_feature(application, entry, services, resources)
         await resources.enter_async_context(receiving(application, settings, stop))
         await stop.wait()
@@ -156,32 +143,3 @@ async def start_updater(updater: Updater, settings: Settings) -> None:
 def _log_polling_error(error: TelegramError) -> None:
     # PTB tries again. Its own message would contain a traceback each time.
     logger.warning(f"Could not ask Telegram for updates: {type(error).__name__}: {error}")
-
-
-def _add_legacy(application: Application, settings: Settings, services: Services) -> None:
-    """Load the plugins that are not a feature yet. This goes away with the last of them."""
-    def through_our_rule(handler: telegram.ext.CommandHandler) -> CommandHandler:
-        async def answer(call: Call) -> None:
-            update = Update(call.message.id, **{"edited_message" if call.edited else "message": call.message})
-            update.set_bot(application.bot)
-            await handler.callback(update, CallbackContext(application))
-        return CommandHandler([Command(name, answer) for name in handler.commands], application.bot.username)
-
-    for name, module, values in _legacy_plugins(settings):
-        try:
-            handler = import_module(f".plugins.{module}", __package__).get_handler(values, services)
-            is_command = isinstance(handler, telegram.ext.CommandHandler)
-            application.add_handler(through_our_rule(handler) if is_command else handler, ANSWERING)
-        except Exception as error:
-            logger.warning(f"plugins.{name}: disabled because of {type(error).__name__}: {error}")
-        else:
-            services.enabled.append(name)
-
-
-def _legacy_plugins(settings: Settings) -> Iterator[tuple[str, str, dict[str, Any]]]:
-    for name, values in settings.plugins.items():
-        module, values = name, dict(values) if isinstance(values, dict) else {}
-        if "__module_name__" in values:
-            module, values = values.pop("__module_name__"), {"command": name, **values}
-        if isinstance(module, str) and PLUGINS.get(module, "") is None:
-            yield name, module, values
