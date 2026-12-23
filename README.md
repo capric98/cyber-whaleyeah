@@ -211,8 +211,8 @@ docker compose exec -T whaleyeah-postgres pg_restore -U whaleyeah -d whaleyeah_r
 
 If `pg_restore` reports an error, `whaleyeah_restored` is still empty, and the same
 command can be repeated. Otherwise let it take the place of the present database.
-This works only while nothing is connected to either of them, so stop the bot.
-Telegram keeps new messages for a day:
+This works only while nothing is connected to either of them, so stop the bot for
+this moment. It gets the messages that arrive meanwhile afterwards:
 
 ```bash
 docker compose stop whaleyeah
@@ -222,7 +222,9 @@ docker compose exec -T whaleyeah-postgres psql -U postgres --single-transaction 
 docker compose start whaleyeah
 ```
 
-When everything is as it should be, delete the former database:
+The restored database lacks what the bot has recorded since the backup. An
+[import](#import-chat-history) can add those messages. When everything is as it
+should be, delete the former database:
 
 ```bash
 docker compose exec -T whaleyeah-postgres dropdb -U postgres whaleyeah_old
