@@ -9,6 +9,8 @@ __pycache__
 
 database/*
 !database/recover.py
+data
+.env
 etc/config.json
 config.json
 config.sample.json

@@ -131,6 +131,7 @@ config.json
 
 /database/*
 !/database/*.py
+/data/
 *.db
 *.sqlite
 *.sqlite3
