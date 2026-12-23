@@ -68,6 +68,7 @@ class FakeTelegram(BaseRequest):
     def __init__(self):
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.files: dict[str, bytes] = {}  # by file path, which is also the file id
+        self.errors: dict[str, str] = {}  # what Telegram complains about, by method
         self.results: dict[str, Any] = {
             "getMe": BOT,
             "sendMessage": {"message_id": 1000, "date": 1577836800, "chat": {"id": 1, "type": "private"}},
@@ -101,6 +102,8 @@ class FakeTelegram(BaseRequest):
         name = url.rsplit("/", 1)[1]
         parameters = request_data.parameters if request_data else {}
         self.calls.append((name, parameters))
+        if name in self.errors:
+            return 400, json.dumps({"ok": False, "error_code": 400, "description": self.errors[name]}).encode()
         if name == "getFile":
             path = parameters["file_id"]
             result = {"file_id": path, "file_unique_id": path, "file_path": path}

@@ -85,3 +85,10 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         """Let the bot handle a message, and return the messages that it sends."""
         await self.receive(kind, message(text, **fields))
         return self.telegram.sent("sendMessage")
+
+    async def search(self, words, user=ADMIN):
+        """Let the bot handle an inline query, and return the results that it offers, or None without an answer."""
+        await self.receive("inline_query", {"id": "1", "from": user, "query": words, "offset": ""})
+        answers = self.telegram.sent("answerInlineQuery")
+        self.assertLessEqual(len(answers), 1)
+        return answers[0]["results"] if answers else None

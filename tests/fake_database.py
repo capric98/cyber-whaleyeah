@@ -32,6 +32,10 @@ class FakeCursor:
         self.documents.sort(key=lambda document: document[field], reverse=direction == -1)
         return self
 
+    def skip(self, count):
+        del self.documents[:count]
+        return self
+
     async def next(self):
         return self.documents.pop(0)
 
