@@ -3,6 +3,8 @@ import logging
 from motor.motor_asyncio import AsyncIOMotorClient
 from motor.motor_asyncio import AsyncIOMotorDatabase, AsyncIOMotorCollection
 
+from .config import numeric_chat_id
+
 
 class MobClass:
     def __init__(self) -> None:
@@ -35,24 +37,13 @@ mob = MobClass()
 logger = logging.getLogger(__name__)
 
 
-def _parse_group_id(value: object) -> int:
-    """Return the group id as an integer, the type that stored messages are searched by."""
-    group_id = value
-    if isinstance(value, str):
-        try:
-            group_id = int(value)
-        except ValueError:
-            pass
-    # type() because a JSON true would pass isinstance() as 1.
-    if type(group_id) is not int:
-        raise ValueError(f"IWAKU_GROUP_ID must be a numeric chat id such as -1001145141919, not {value!r}")
-    return group_id
-
-
 def init_database(db_config: dict) -> None:
     # These values are configuration, so initialize them independently from
     # network/client setup. A database error must not reset authorization state.
-    mob.GROUP_ID = _parse_group_id(db_config["IWAKU_GROUP_ID"])
+    try:
+        mob.GROUP_ID = numeric_chat_id(db_config["IWAKU_GROUP_ID"])
+    except ValueError as exc:
+        raise ValueError(f"IWAKU_GROUP_ID {exc}") from None
 
     try:
         logging.getLogger("pymongo").setLevel(logging.WARNING)

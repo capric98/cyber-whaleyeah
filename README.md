@@ -15,6 +15,12 @@
    ./control.sh logs
    ```
 
+The bot checks its configuration when it starts. After a mistake at the top
+level or in `database` it does not start, and names all such mistakes at once.
+`plugins` and `jobs` may be left out. The former options `markdown_customize`
+and `database.use_text_search` no longer have any effect. Keys that start with
+`↓` are notes for the reader.
+
 With `webhook` in the configuration, `secret` is mandatory: Telegram sends it
 with every update, and the bot rejects requests without it as forged. Generate
 one with `openssl rand -hex 32`. Telegram allows 1 to 256 characters out of

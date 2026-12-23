@@ -1,0 +1,229 @@
+"""Check which configurations are accepted, and what is said about the others."""
+
+import json
+import logging
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Annotated
+import unittest
+
+from pydantic import BeforeValidator, SecretStr
+
+from whaleyeah.config import ChatId, ChatIds, FeatureSettings, SettingsModel, Size, check, load_settings
+
+
+SAMPLE = Path(__file__).parent.parent / "config.sample.json"
+DATABASE = {"uri": "mongodb://127.0.0.1", "db_name": "whaleyeah", "IWAKU_GROUP_ID": -1001145141919}
+WEBHOOK = {"webhook": "https://bot.example.com/path", "listen": "127.0.0.1:8443", "secret": "webhook-password"}
+
+
+class ConfigTestCase(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name, "config.json")
+
+    def load(self, *left_out, **settings):
+        """Load a small configuration, changed by the arguments."""
+        config = {"token": "123456:fake-secret", "database": DATABASE, **settings}
+        for key in left_out:
+            del config[key]
+        self.path.write_text(json.dumps(config), encoding="utf-8")
+        return load_settings(self.path)
+
+    def mistakes(self, *left_out, **settings):
+        """Return what the program says when it refuses to start."""
+        with self.assertRaises(SystemExit) as stopped:
+            self.load(*left_out, **settings)
+        self.assertIsInstance(stopped.exception.code, str)  # which Python prints before it exits with status 1
+        first_line, *mistakes = stopped.exception.code.split("\n- ")
+        self.assertEqual(first_line, "The configuration has mistakes:")
+        return mistakes
+
+
+class AcceptedTests(ConfigTestCase):
+    def test_sample_needs_only_another_secret(self):
+        with self.assertRaises(SystemExit) as stopped:
+            load_settings(SAMPLE)
+        self.assertRegex(stopped.exception.code, r'^The configuration has mistakes:\n- secret: [^\n]*openssl rand -hex 32')
+
+        sample = json.loads(SAMPLE.read_text(encoding="utf-8"))
+        self.path.write_text(json.dumps(sample | {"secret": "0123456789abcdef" * 4}), encoding="utf-8")
+        settings, complaints = load_settings(self.path)
+        self.assertEqual(complaints, [])
+        self.assertEqual(settings.token.get_secret_value(), "114514:YYYKYY")
+        self.assertEqual(settings.webhook, "https://bot.domain.io/path")
+        self.assertEqual(settings.listen, ("0.0.0.0", 10000))
+        self.assertEqual(settings.database.group_id, -1001145141919810)
+        self.assertEqual((list(settings.plugins), list(settings.jobs)), (["saucenao", "openai"], ["bilivestalker"]))
+
+    def test_only_token_and_database_are_needed(self):
+        settings, complaints = self.load()
+        self.assertEqual(complaints, [])
+        self.assertEqual((settings.log_level, settings.plugins, settings.jobs), (logging.INFO, {}, {}))
+        self.assertEqual(settings.database.uri.get_secret_value(), "mongodb://127.0.0.1")
+        self.assertEqual(settings.database.db_name, "whaleyeah")
+
+    def test_log_level_may_have_any_name_that_logging_knows_in_any_case(self):
+        for name, level in {
+            "debug": 10, "Info": 20, "WARNING": 30, "warn": 30, "error": 40, "critical": 50, "fatal": 50, "notset": 0,
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(self.load(log_level=name)[0].log_level, level)
+
+    def test_numbers_may_be_strings(self):
+        settings, complaints = self.load(
+            **WEBHOOK | {"listen": "0.0.0.0: 10000 "}, database=DATABASE | {"IWAKU_GROUP_ID": "-1001145141919"},
+        )
+        self.assertEqual(complaints, [])
+        self.assertEqual(settings.listen.port, 10000)
+        self.assertIs(type(settings.database.group_id), int)
+        self.assertEqual(settings.database.group_id, -1001145141919)
+
+    def test_options_without_effect_are_accepted(self):
+        for value in [True, "anything", {"heading_level_1": "📌"}, None]:
+            with self.subTest(value=value):
+                _, complaints = self.load(markdown_customize=value, database=DATABASE | {"use_text_search": value})
+                self.assertEqual(complaints, [])
+
+    def test_secret_and_address_do_not_matter_without_a_webhook(self):
+        for value in [None, "", 7, "two words", ["list"], {"a": 1}]:
+            with self.subTest(value=value):
+                settings, complaints = self.load(secret=value, listen=value)
+                self.assertEqual(complaints, [])
+                self.assertNotIn("two words", repr(settings))
+
+    def test_notes_are_no_settings(self):
+        settings, complaints = self.load(**{
+            "↓token": "the token from @BotFather", "database": {**DATABASE, "↓uri": ""},
+            "plugins": {"↓openai": "a note", "openai": {"↓": 1, "create_params": {"↓": 2, "temperature": 3}}},
+        })
+        self.assertEqual(complaints, [])
+        self.assertEqual(settings.plugins, {"openai": {"create_params": {"temperature": 3}}})
+
+    def test_settings_hide_what_is_secret(self):
+        settings, _ = self.load(**WEBHOOK, database=DATABASE | {"uri": "mongodb://user:password@host"})
+        for secret in ["fake-secret", "webhook-password", "user:password"]:
+            self.assertNotIn(secret, repr(settings))
+
+
+class RefusedTests(ConfigTestCase):
+    def test_all_mistakes_are_named_at_once(self):
+        mistakes = self.mistakes("token", log_level="loud", database={"uri": 5, "Uri": "x"}, plugins=[], jobs="x", tokne="1:2")
+        self.assertEqual([mistake.split(":")[0] for mistake in mistakes], [
+            "token", "log_level", "database.uri", "database.db_name", "database.IWAKU_GROUP_ID", "database.Uri",
+            "plugins", "jobs", "tokne",
+        ])
+        self.assertIn("log_level: must be one of critical, fatal, error, warn, warning, info, debug, notset", mistakes)
+        self.assertIn("tokne: unknown key", mistakes)
+
+        mistakes = self.mistakes("token", webhook="", listen="0.0.0.0")
+        self.assertEqual(sorted(mistake.split(":")[0] for mistake in mistakes), ["listen", "secret", "token", "webhook"])
+
+    def test_single_mistakes(self):
+        for key, value in {
+            "token": ["", 5, None], "log_level": [10, None, "", "verbose"], "webhook": ["", None, 5],
+            "listen": ["0.0.0.0", ":", "0.0.0.0:http", 10000, None, ""],
+            "database": [None, "mongodb://127.0.0.1", []], "plugins": [None, ["openai"]], "jobs": [None, 5],
+        }.items():
+            for wrong in value:
+                with self.subTest(key=key, value=wrong):
+                    [mistake] = self.mistakes(**WEBHOOK | {key: wrong})
+                    self.assertRegex(mistake, rf"^{key}: \S")
+
+    def test_group_has_to_be_a_number(self):
+        for group_id in ["@my_group", "", "-1001145141919.0", -1001145141919.5, True, None, [-1001145141919]]:
+            with self.subTest(group_id=group_id):
+                [mistake] = self.mistakes(database=DATABASE | {"IWAKU_GROUP_ID": group_id})
+                self.assertEqual(mistake, "database.IWAKU_GROUP_ID: must be a numeric chat id such as -1001145141919")
+
+    def test_unreadable_file(self):
+        self.path.write_text('{"token": "123456:fake-secret",}', encoding="utf-8")
+        for path, reason in [(self.path, "line 1 column"), (self.path.with_name("missing.json"), "missing.json")]:
+            with self.subTest(reason), self.assertRaises(SystemExit) as stopped:
+                load_settings(path)
+            self.assertRegex(stopped.exception.code, rf"^The configuration cannot be read: .*{reason}")
+            self.assertNotIn("fake-secret", stopped.exception.code)
+
+    def test_file_with_something_else_than_settings(self):
+        for content in ['["webhook"]', "5"]:
+            self.path.write_text(content, encoding="utf-8")
+            with self.subTest(content), self.assertRaises(SystemExit) as stopped:
+                load_settings(self.path)
+            self.assertRegex(stopped.exception.code, r"\n- the whole file: \S")
+
+
+class Options(SettingsModel):
+    depth: int = 1
+
+
+class Settings(FeatureSettings):
+    api_key: SecretStr
+    chat: ChatId = 0
+    chats: ChatIds = ()
+    size: Size = 5
+    options: Options = Options()
+    count: Annotated[int, BeforeValidator(int)] = 0  # int() quotes what it does not accept
+
+
+class FeatureSettingsTests(unittest.TestCase):
+    def check(self, **values):
+        settings, complaints = check(Settings, {"api_key": "sk-secret", **values}, "plugins.test")
+        return settings, complaints
+
+    def test_chats_have_a_number_or_a_name(self):
+        for value, chats in [
+            (-1001145141919, (-1001145141919,)),
+            ("@channel", ("@channel",)),
+            ([], ()),
+            ([42, "-1001145141919", "@channel", -1001145141919], (42, -1001145141919, "@channel")),
+        ]:
+            with self.subTest(value=value):
+                settings, complaints = self.check(chats=value)
+                self.assertEqual((settings.chats, complaints), (chats, []))
+        self.assertEqual(self.check(chat="42")[0].chat, 42)
+
+        for value in [None, True, 1.5, "channel", "@", "@a b", {}, ""]:
+            with self.subTest(value=value):
+                text = "must be a chat id such as -1001145141919 or the @name of a chat"
+                self.assertEqual(self.check(chat=value), (None, [f"plugins.test.chat: {text}"]))
+                self.assertEqual(self.check(chats=[1, value]), (None, [f"plugins.test.chats.1: {text}"]))
+
+    def test_sizes(self):
+        for value, size in {
+            "10MiB": 10485760, "10 mb": 10000000, "10485760": 10485760, 10485760: 10485760, "1.5 GiB": 1610612736, "5k": 5000,
+        }.items():
+            with self.subTest(value=value):
+                self.assertEqual(self.check(size=value)[0].size, size)
+        for value in ["", "much", "10 XB", "-5MB", None, [], True]:
+            with self.subTest(value=value):
+                self.assertEqual(self.check(size=value), (None, ["plugins.test.size: must be a size such as 10MiB"]))
+
+    def test_unknown_keys_are_named_but_do_no_harm(self):
+        settings, complaints = self.check(api_kye=1, options={"depth": 2, "deep": 3})
+        self.assertEqual(complaints, ["plugins.test.options.deep: unknown key", "plugins.test.api_kye: unknown key"])
+        self.assertEqual(settings.options.depth, 2)
+        self.assertNotIn("api_kye", repr(settings))
+
+    def test_complaints_never_show_a_value(self):
+        text, items = "sk-secret-1", ["sk-secret-1"]
+        for key, value in [
+            ("api_key", items), ("api_key", {"key": text}), ("api_key", 987654321), ("chat", text), ("chat", items),
+            ("chats", text), ("chats", items), ("size", text), ("size", items), ("options", text), ("options", items),
+            ("options", {"depth": text}), ("count", text),
+        ]:
+            with self.subTest(key=key, value=value):
+                settings, [complaint] = self.check(**{key: value})
+                self.assertIsNone(settings)
+                self.assertRegex(complaint, rf"^plugins\.test\.{key}\b.*: \S")
+                self.assertNotRegex(complaint, "secret|987654321")
+
+    def test_errors_hide_values_too(self):
+        with self.assertRaises(ValueError) as raised:
+            Settings(api_key="x", options="sk-secret-1", unknown="sk-secret-2")
+        self.assertIn("options", str(raised.exception))
+        self.assertNotIn("sk-secret", str(raised.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

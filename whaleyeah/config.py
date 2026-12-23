@@ -1,0 +1,186 @@
+"""The settings in etc/config.json, checked when the program starts."""
+
+import json
+import logging
+import re
+from os import PathLike
+from typing import Annotated, Any, NamedTuple
+
+from humanfriendly import InvalidSize, parse_size
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainValidator,
+    SecretStr,
+    ValidationError,
+)
+from pydantic_core import ErrorDetails
+
+
+# Validators raise ValueError with a text that completes "<key>: ...". It must not contain the value, which may be a
+# password in the wrong place.
+
+def numeric_chat_id(value: object) -> int:
+    if isinstance(value, str):
+        try:
+            value = int(value)
+        except ValueError:
+            pass
+    if type(value) is not int:  # A JSON true would pass isinstance() as 1.
+        raise ValueError("must be a numeric chat id such as -1001145141919")
+    return value
+
+
+def _chat_id(value: object) -> int | str:
+    if isinstance(value, str) and re.fullmatch(r"@\w+", value):
+        return value
+    try:
+        return numeric_chat_id(value)
+    except ValueError:
+        raise ValueError("must be a chat id such as -1001145141919 or the @name of a chat") from None
+
+
+def _size(value: object) -> int:
+    try:
+        return parse_size(str(value))
+    except InvalidSize:
+        raise ValueError("must be a size such as 10MiB") from None
+
+
+def _log_level(value: object) -> int:
+    levels = logging.getLevelNamesMapping()
+    if not isinstance(value, str) or value.upper() not in levels:
+        raise ValueError(f"must be one of {", ".join(levels).lower()}")
+    return levels[value.upper()]
+
+
+class Address(NamedTuple):
+    host: str
+    port: int
+
+
+def _address(value: object) -> Address:
+    try:
+        host, port, *_ = value.split(":")
+        return Address(host, int(port))
+    except (AttributeError, ValueError):
+        raise ValueError("must be an address and a port such as 0.0.0.0:10000") from None
+
+
+def _webhook_secret(value: object) -> SecretStr:
+    """Refuse a webhook that would accept forged updates."""
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value)
+        or value == "optional-for-webhook-security"  # published in earlier versions of config.sample.json
+    ):
+        raise ValueError(
+            'without a usable secret for the webhook, anybody could send forged updates. '
+            'Set it to the output of "openssl rand -hex 32". Telegram allows 1 to 256 characters '
+            'out of A-Z, a-z, 0-9, "_" and "-"; values from config.sample.json are refused'
+        )
+    return SecretStr(value)
+
+
+# Types for the settings of features.
+type ChatId = Annotated[int | str, PlainValidator(_chat_id)]
+# One chat or a list of chats, each of them once.
+type ChatIds = Annotated[
+    tuple[ChatId, ...],
+    BeforeValidator(lambda value: value if isinstance(value, list | tuple) else [value]),
+    AfterValidator(lambda ids: tuple(dict.fromkeys(ids))),
+]
+# A number of bytes, written as 10MiB, "10 MB" or 10485760.
+type Size = Annotated[int, PlainValidator(_size)]
+
+
+class SettingsModel(BaseModel):
+    """Finds unknown keys. Errors do not show the values, which may be secret."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class FeatureSettings(SettingsModel):
+    """The base class for the settings of a feature. Declare what is secret as ``SecretStr``."""
+
+
+class DatabaseSettings(SettingsModel):
+    uri: SecretStr  # may contain a password
+    db_name: str
+    group_id: Annotated[int, PlainValidator(numeric_chat_id), Field(alias="IWAKU_GROUP_ID")]
+    use_text_search: Any = None  # a former option without effect
+
+
+class Settings(SettingsModel):
+    """The configuration of a bot that asks Telegram for updates."""
+
+    token: Annotated[SecretStr, Field(min_length=1)]
+    log_level: Annotated[int, PlainValidator(_log_level)] = logging.INFO
+    database: DatabaseSettings
+    # By the name of the entry. The module that serves an entry checks its content.
+    plugins: dict[str, Any] = {}
+    jobs: dict[str, Any] = {}
+    # Without a webhook, these two may contain anything.
+    listen: Any = Field(None, repr=False)
+    secret: Any = Field(None, repr=False)
+    markdown_customize: Any = None  # a former option without effect
+
+
+class WebhookSettings(Settings):
+    """The configuration of a bot to which Telegram sends the updates."""
+
+    webhook: Annotated[str, Field(min_length=1)]
+    listen: Annotated[Address, PlainValidator(_address)]
+    secret: Annotated[SecretStr, PlainValidator(_webhook_secret), Field(validate_default=True)] = None
+
+
+def load_settings(path: str | PathLike[str]) -> tuple[Settings, list[str]]:
+    """Read the configuration. Return it with complaints that do not keep the bot from starting.
+
+    After a mistake outside of ``plugins`` and ``jobs``, stop the program and name all such mistakes.
+    """
+    try:
+        with open(path, encoding="utf-8") as file:
+            values = json.load(file, object_pairs_hook=_without_notes)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"The configuration cannot be read: {error}") from None
+
+    has_webhook = isinstance(values, dict) and "webhook" in values
+    settings, complaints = check(WebhookSettings if has_webhook else Settings, values)
+    if settings is None:
+        raise SystemExit("\n- ".join(["The configuration has mistakes:", *complaints]))
+    return settings, complaints
+
+
+def _without_notes(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # config.sample.json explains some keys in this way.
+    return {key: value for key, value in pairs if not key.startswith("↓")}
+
+
+def check[T: SettingsModel](model: type[T], values: object, entry: str = "") -> tuple[T | None, list[str]]:
+    """Return the settings, or None if there is a mistake, and complaints that name the entry and the key.
+
+    Unknown keys are only complained about, not refused.
+    """
+    try:
+        return model.model_validate(values), []
+    except ValidationError as error:
+        problems = error.errors(include_url=False)
+    complaints = [_complaint(problem, entry) for problem in problems]
+    if any(problem["type"] != "extra_forbidden" for problem in problems):
+        return None, complaints
+    return model.model_validate(values, extra="ignore"), complaints
+
+
+def _complaint(problem: ErrorDetails, entry: str) -> str:
+    key = ".".join([*filter(None, [entry]), *map(str, problem["loc"])]) or "the whole file"
+    if problem["type"] == "extra_forbidden":
+        return f"{key}: unknown key"
+    text, value = problem["msg"].removeprefix("Value error, "), problem["input"]
+    if isinstance(value, str) and len(value) > 3 and value in text:
+        # Some functions, such as int(), quote what they do not accept.
+        text = "is not accepted"
+    return f"{key}: {text}"

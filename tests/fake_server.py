@@ -20,7 +20,8 @@ def running_server(run, *, init_database, log, **settings):
 
     The plugins stay registered, and stderr goes to log, until the end of the with block.
     """
-    config = {"token": TOKEN, "database": {"IWAKU_GROUP_ID": -1001145141919}, "plugins": {}, "jobs": {}, **settings}
+    database = {"uri": "mongodb://127.0.0.1", "db_name": "whaleyeah", "IWAKU_GROUP_ID": -1001145141919}
+    config = {"token": TOKEN, "database": database, **settings}
     root = logging.getLogger()
     level = root.level
     with (

@@ -1,6 +1,4 @@
 import logging
-import json
-import re
 
 from os import PathLike
 from importlib import import_module
@@ -9,8 +7,8 @@ from telegram import Update
 from telegram.ext import Application, ContextTypes
 from telegram.ext import CommandHandler
 from telegramify_markdown import markdownify
-from telegramify_markdown.config import get_runtime_config
 
+from .config import Settings, WebhookSettings, load_settings
 from .credentials import remove_credentials
 from .iwaku import iwaku_history_handler, iwaku_inline_handler, iwaku_locate_handler, iwaku_plugins_copy
 from .database import init_database, init_database_indexes
@@ -42,31 +40,16 @@ async def _helper(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
     )
 
-def _check_webhook_secret(secret: object) -> None:
-    """Refuse to start with a webhook that would accept forged updates."""
-    if (
-        not isinstance(secret, str)
-        or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", secret)
-        or secret == "optional-for-webhook-security"  # published in earlier versions of config.sample.json
-    ):
-        raise SystemExit(
-            'The configuration has a "webhook" but no usable "secret", so anybody could send forged updates. '
-            'Set "secret" to the output of "openssl rand -hex 32". Telegram allows 1 to 256 characters '
-            'out of A-Z, a-z, 0-9, "_" and "-"; values from config.sample.json are refused.'
-        )
-
 def serve_config(config: PathLike) -> None:
-    with open(config, "r", encoding="utf-8") as f:
-        config: dict = json.load(f)
+    settings, complaints = load_settings(config)
+    token = settings.token.get_secret_value()
 
-    if "log_level" not in config: config["log_level"] = "info"
-
-    logging.basicConfig(level=logging.getLevelName(config["log_level"].upper()))
+    logging.basicConfig(level=settings.log_level)
     formatter = _RedactingFormatter(
         "[%(levelname)s] %(asctime)s - %(name)s - %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
         # The bot id before the colon is public. Without a colon, take the whole text as secret.
-        credentials=[config["token"].rpartition(":")[2]],
+        credentials=[token.rpartition(":")[2]],
     )
     for handler in logging.getLogger().handlers:
         handler.setFormatter(formatter)
@@ -74,30 +57,22 @@ def serve_config(config: PathLike) -> None:
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     logger = logging.getLogger(__name__)
 
-    if "webhook" in config:
-        _check_webhook_secret(config.get("secret"))
+    if isinstance(settings, WebhookSettings):
         # At debug level, PTB logs the parameters of setWebhook.
-        formatter.credentials.append(config["secret"])
+        formatter.credentials.append(settings.secret.get_secret_value())
+    for complaint in complaints:
+        logger.warning(complaint)
 
-    md_config = config.get("markdown_customize", {})
-
-    md_render_config = get_runtime_config()
-    md_render_config.cite_expandable = md_config.get("cite_expandable", md_render_config.cite_expandable)
-    if hasattr(md_render_config, "unescape_html"):
-        md_render_config.unescape_html = md_config.get("unescape_html", md_render_config.unescape_html)
-
-    md_render_config.markdown_symbol.heading_level_1 = md_config.get("heading_level_1", md_config.get("head_level_1", md_render_config.markdown_symbol.heading_level_1))
-    md_render_config.markdown_symbol.heading_level_2 = md_config.get("heading_level_2", md_config.get("head_level_2", md_render_config.markdown_symbol.heading_level_2))
-    md_render_config.markdown_symbol.heading_level_3 = md_config.get("heading_level_3", md_config.get("head_level_3", md_render_config.markdown_symbol.heading_level_3))
-    md_render_config.markdown_symbol.heading_level_4 = md_config.get("heading_level_4", md_config.get("head_level_4", md_render_config.markdown_symbol.heading_level_4))
-
-
-    init_database(config["database"])
+    init_database({
+        "uri": settings.database.uri.get_secret_value(),
+        "db_name": settings.database.db_name,
+        "IWAKU_GROUP_ID": settings.database.group_id,
+    })
 
     app = (
         Application.
         builder().
-        token(config["token"]).
+        token(token).
         concurrent_updates(True).
         post_init(init_database_indexes).
         build()
@@ -107,8 +82,7 @@ def serve_config(config: PathLike) -> None:
     app.add_handler(CommandHandler("help", _helper))
 
     global plugins_dict
-    plugins = config["plugins"]
-    for (name, pconf) in plugins.items():
+    for (name, pconf) in settings.plugins.items():
         try:
             if "__module_name__" in pconf:
                 if "command" not in pconf: pconf["command"] = name
@@ -135,7 +109,7 @@ def serve_config(config: PathLike) -> None:
     plugins_dict["iwaku"] = None
 
 
-    for (jname, jconf) in config["jobs"].items():
+    for (jname, jconf) in settings.jobs.items():
         try:
             logger.info(f"Dynamically load job => {jname}...")
 
@@ -160,25 +134,25 @@ def serve_config(config: PathLike) -> None:
     # job_task = asyncio.create_task(app.job_queue.start())
 
     try:
-        _run(app, config)
+        _run(app, settings)
     except Exception:
         # Python would print the traceback to stderr itself, past the formatter. The
         # error for a token that Telegram rejects contains the whole token.
         logger.critical("The bot stopped because of an error", exc_info=True)
         raise SystemExit(1)
 
-def _run(app: Application, config: dict) -> None:
+def _run(app: Application, settings: Settings) -> None:
     logger = logging.getLogger(__name__)
 
-    if "webhook" in config:
-        logger.info(f"Webhook is listening on {config["listen"]}")
+    if isinstance(settings, WebhookSettings):
+        logger.info(f"Webhook is listening on {settings.listen.host}:{settings.listen.port}")
         app.run_webhook(
-            listen=config["listen"].split(":")[0],
-            port=int(config["listen"].split(":")[1]),
-            webhook_url=config["webhook"],
-            url_path=config["webhook"].split("://")[-1].split("/", maxsplit=1)[-1],
+            listen=settings.listen.host,
+            port=settings.listen.port,
+            webhook_url=settings.webhook,
+            url_path=settings.webhook.split("://")[-1].split("/", maxsplit=1)[-1],
             allowed_updates=Update.ALL_TYPES,
-            secret_token=config["secret"],
+            secret_token=settings.secret.get_secret_value(),
         )
     else:
         logger.info(f"Start polling mode...")
