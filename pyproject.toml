@@ -11,6 +11,7 @@ dependencies = [
     "jieba~=0.42.1",
     "motor~=3.7.1",
     "openai~=3.71.0",
+    "psycopg[binary,pool]~=3.3.11",
     "python-telegram-bot~=22.8",
     "tornado~=6.6.1",
     "httpx~=0.28.1",
@@ -26,6 +27,7 @@ constraint-dependencies = [
     "annotated-types<0.8",
     "cryptography<50",
     "jiter<0.18",
+    "psycopg-pool<4",
     "websockets<17",
 ]
 
