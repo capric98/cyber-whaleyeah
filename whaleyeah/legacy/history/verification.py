@@ -89,6 +89,7 @@ class _Sources:
         self._recent = 0
         self._newer_than_the_export = 0
         self._old_imports = Ids()  # those that the export does not have
+        self._early_old_imports = Ids()
         self._senders: Counter[int] = Counter()  # of the exported messages that belong into the history
         self._known_bots: set[int] = set()  # by MongoDB
 
@@ -147,6 +148,11 @@ class _Sources:
         _say_counts(counts)
         if self._old_imports:
             say(f"{len(self._old_imports):,} documents of old imports have no message in the export, and stay behind: {self._old_imports}")
+        if self._early_old_imports:
+            say(
+                f"{len(self._early_old_imports):,} documents of old imports are from before the group became a supergroup, and stay "
+                f"behind. The export may have them with other ids: {self._early_old_imports}"
+            )
 
     def _add_document(self, document: dict[str, Any]) -> str:
         try:
@@ -169,7 +175,11 @@ class _Sources:
         return KEPT
 
     def _add_old_import(self, chat: int, message_id: int) -> None:
-        if chat in self._chats and not self.expectation.is_exported(chat, message_id):
+        if chat not in self._chats:
+            return
+        if message_id < 0:  # Every account has other ids for these.
+            self._early_old_imports.add(message_id)
+        elif not self.expectation.is_exported(chat, message_id):
             self._old_imports.add(message_id)
 
     def _is_recent(self, document: dict[str, Any], seen: Seen) -> bool:

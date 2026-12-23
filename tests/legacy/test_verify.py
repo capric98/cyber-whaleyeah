@@ -158,7 +158,9 @@ class DifferenceTests(VerifyTestCase):
         self.assert_reported(
             "10 belong into the history", "7 imported by the old script", "2 in chats that are not configured",
             "So the tables should have 6 messages: 5 as recorded, 1 as exported.",
-            "5 documents of old imports have no message in the export, and stay behind: -999999890, 102, 103, 103, 104",
+            "4 documents of old imports have no message in the export, and stay behind: 102, 103, 103, 104",
+            "1 documents of old imports are from before the group became a supergroup, and stay behind. "
+            "The export may have them with other ids: -999999890",
         )
 
     async def test_bots_that_the_import_leaves_out(self):
