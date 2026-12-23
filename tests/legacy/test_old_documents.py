@@ -78,7 +78,7 @@ class OldHistoryTests(unittest.IsolatedAsyncioTestCase):
         users = [path.name for path in tools if any(name.startswith(("pymongo", "motor", "bson")) for name in imports(path))]
         self.assertEqual(users, ["mongodb.py"])
         history = OldHistory(mongodb.AsyncMongoClient(ADDRESS), "whaleyeah")
-        self.assertEqual({name for name in dir(history) if not name.startswith("_")}, {"batches", "count", "search"})
+        self.assertEqual({name for name in dir(history) if not name.startswith("_")}, {"batches", "count"})
         self.assertEqual(list(vars(history)), ["_OldHistory__collection"])
 
     async def test_documents_come_in_order_without_the_words(self):

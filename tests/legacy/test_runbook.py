@@ -32,7 +32,6 @@ class RunbookTests(MoveTestCase):
         self.telegram = FakeTelegram()
         self.telegram.results["getWebhookInfo"] = {"url": "", "has_custom_certificate": False, "pending_update_count": 0}
         self.update_ids = iter(range(1, 1000))
-        (self.path.parent / "queries.txt").write_text("天气\nhello\n")
 
     async def tool(self, module, *arguments, code=0):
         """Run a command. It starts an event loop itself, so it runs in a thread."""
@@ -94,7 +93,6 @@ class RunbookTests(MoveTestCase):
         # The rehearsal, while the old bot goes on.
         await self.tool("whaleyeah.legacy.history", "inspect")
         await self.move()
-        await self.tool("whaleyeah.legacy.history", "compare", "--to", self.uri, str(self.path.parent / "queries.txt"))
         self.assertIs(await self.status(), Status.UNVERIFIED)
         with self.assertRaisesRegex(NotReady, "still names MongoDB"):
             await self.start_new_bot()

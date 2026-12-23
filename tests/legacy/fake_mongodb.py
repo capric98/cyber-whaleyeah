@@ -2,7 +2,6 @@
 
 import itertools
 import json
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -49,27 +48,6 @@ def examples():
     return examples
 
 
-def matches(document, query):
-    """Evaluate just the operators that the tools use."""
-    for field, condition in query.items():
-        match field, condition:
-            case "$or", [*alternatives]:
-                matched = any(matches(document, alternative) for alternative in alternatives)
-            case "$and", [*parts]:
-                matched = all(matches(document, part) for part in parts)
-            case _, {"$all": values, **rest} if not rest:
-                matched = all(value in document[field] for value in values)
-            case _, {"$regex": pattern, **rest} if not rest:
-                matched = re.search(pattern, document[field]) is not None
-            case _, int():
-                matched = document[field] == condition
-            case _:
-                raise NotImplementedError(f"{field}: {condition}")
-        if not matched:
-            return False
-    return True
-
-
 class FakeMongoDB:
     """Install it with `with mongodb.installed():`."""
 
@@ -77,7 +55,6 @@ class FakeMongoDB:
         self.collections = {}
         self.clock = datetime(2026, 1, 1, tzinfo=UTC)  # when documents are inserted, which their ids tell
         self.counter = itertools.count(1)
-        self.queries = []  # of all calls of find()
         self.error = None  # raised by the next request
         self.on_batch = lambda: None  # called before each batch
 
@@ -126,12 +103,12 @@ class _Collection:
         self.server, self.real, self.documents = server, real, documents
 
     async def count_documents(self, query):
+        assert query == {}
         self.server_answers()
-        return sum(matches(document, query) for document in self.documents)
+        return len(self.documents)
 
     def find(self, *arguments, **options):
         AsyncCursor(self.real, *arguments, **options)  # checks the arguments
-        self.server.queries.append(arguments[0])
         return _Cursor(self, *arguments, **options)
 
     def server_answers(self):
@@ -143,12 +120,12 @@ class _Collection:
 class _Cursor:
     """Goes through an index: it sees what is added behind its place meanwhile, but not what is added before it."""
 
-    def __init__(self, collection, query, projection, *, sort, limit=None):
-        self.collection, self.query = collection, query
+    def __init__(self, collection, query, projection, *, sort):
+        assert query == {}
+        self.collection = collection
         self.left_out = [field for field, wanted in projection.items() if not wanted]
         [(self.key, self.direction)] = sort
         self.place = None
-        self.limit = limit
 
     async def __aenter__(self):
         return self
@@ -160,9 +137,8 @@ class _Cursor:
         self.collection.server.on_batch()
         self.collection.server_answers()
         found = sorted(
-            [document for document in self.collection.documents if self.is_ahead(document) and matches(document, self.query)],
-            key=lambda document: document[self.key], reverse=self.direction == -1,
-        )[:length if self.limit is None else min(length, self.limit)]
+            filter(self.is_ahead, self.collection.documents), key=lambda document: document[self.key], reverse=self.direction == -1,
+        )[:length]
         if found:
             self.place = found[-1][self.key]
         return [{field: value for field, value in document.items() if field not in self.left_out} for document in found]

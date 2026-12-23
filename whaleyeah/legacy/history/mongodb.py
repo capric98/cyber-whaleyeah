@@ -3,7 +3,7 @@
 No tool may ever change it. So this is the only module that uses PyMongo, and what it gives away can only read.
 """
 
-from collections.abc import AsyncGenerator, AsyncIterator, Collection, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -30,24 +30,10 @@ class OldHistory:
 
     async def batches(self, *, newest_first: bool) -> AsyncIterator[list[dict[str, Any]]]:
         """Read all documents by their ids, which grow with the time. Those that are added meanwhile come only at the end."""
-        # The words for the present search are large, and only that search needs them.
+        # The words for the old search are large, and nothing else needs them.
         async with self.__collection.find({}, {"tokens": False}, sort=[("_id", -1 if newest_first else 1)]) as cursor:
             while documents := await cursor.to_list(BATCH):
                 yield documents
-
-    async def search(self, chats: Collection[int], words: Sequence[str], number: int) -> tuple[int, list[dict[str, Any]]]:
-        """Search as the old bot does. Return how many documents have all these words, and the newest of them."""
-        query = {
-            "$or": [
-                *[{"chat": chat} for chat in chats],
-                # The old script stored a part of the id, which can also be that of a user. Only its chat type is certain.
-                *[{"chat": -(10**12) - chat, "json": {"$regex": '"type": "message"'}} for chat in chats],
-            ],
-            "tokens": {"$all": list(words)},
-        }
-        count = await self.__collection.count_documents(query)
-        async with self.__collection.find(query, {"tokens": False}, sort=[("date", -1)], limit=number) as cursor:
-            return count, await cursor.to_list(number)
 
 
 @asynccontextmanager
