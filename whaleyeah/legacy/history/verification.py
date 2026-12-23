@@ -127,7 +127,8 @@ class _Sources:
             else:
                 self.expectation.add_left_out(chat, message["id"])
         except Exception:
-            self._unreadable.add(f"exported message {message.get("id") if isinstance(message, dict) else "without an id"}")
+            number = message.get("id") if isinstance(message, dict) else None
+            self._unreadable.add(f"exported message {number if type(number) is int else "without an id"}")
             return UNREADABLE
         if not isinstance(seen, Seen):
             return seen

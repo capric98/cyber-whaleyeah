@@ -203,18 +203,20 @@ class SourceTests(VerifyTestCase):
     async def test_unreadable_documents_and_messages(self):
         good = recorded("good", update_id=1, message_id=1)
         self.mongodb.insert(good, good | {"json": "{"}, good | {"mid": 7})
-        self.export(exported(1, "good"), exported(2, "bad", from_id=...), "bad", exported(3, "bad", type="news"))
+        self.export(exported(1, "good"), exported(2, "bad", from_id=...), "bad", exported(3, "bad", type="news"),
+                    exported(4, "bad", from_id=...) | {"id": "secret text"})
         await self.copy()
         await self.import_export()
         self.assertFalse(await self.verify())
         _, first, second = [document["_id"] for document in self.mongodb.documents]
         self.assert_reported(
-            "3 cannot be read", "2 cannot be read",
-            f"Cannot be read: exported message 2, exported message without an id, exported message 3, document {first}, document {second}",
-            "- 5 documents or messages cannot be read, but 0 are accepted",
+            "4 cannot be read", "2 cannot be read",
+            "Cannot be read: exported message 2, exported message without an id, exported message 3, exported message without an id, "
+            f"document {first}, document {second}",
+            "- 6 documents or messages cannot be read, but 0 are accepted",
         )
-        self.assertFalse(await self.verify(accepted=4))
-        self.assertTrue(await self.verify(accepted=5))
+        self.assertFalse(await self.verify(accepted=5))
+        self.assertTrue(await self.verify(accepted=6))
 
     async def test_messages_that_the_export_leaves_out(self):
         """The recorded version stays, and is not reported as missing in the export. Nor are old imports of other chats."""
