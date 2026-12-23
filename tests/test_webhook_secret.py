@@ -1,0 +1,87 @@
+"""Check that the bot does not start with a webhook that accepts forged updates."""
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+from fake_server import start_server
+from fake_telegram import FakeTelegram
+
+
+PLUGINS = {"saucenao": {"api_key": "test"}}
+WEBHOOK = {"webhook": "https://bot.example.com/path", "listen": "127.0.0.1:10000"}
+SAMPLE = json.loads(Path(__file__).parent.parent.joinpath("config.sample.json").read_text(encoding="utf-8"))
+REFUSED = [
+    None, "", 1234567, ["secret-in-a-list"], "two words", "密钥", "trailing-newline\n", "x" * 257,
+    "optional-for-webhook-security", SAMPLE["secret"],
+]
+
+
+class WebhookSecretTests(unittest.TestCase):
+    def assert_refused(self, **settings):
+        run, database = Mock(), Mock()
+        with (
+            patch("whaleyeah.server.import_module") as load_plugin,
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            start_server(run, init_database=database, plugins=PLUGINS, **settings)
+        # Python prints a text to stderr and exits with status 1.
+        message = stopped.exception.code
+        self.assertIsInstance(message, str)
+        self.assertIn("openssl rand -hex 32", message)
+        for mock in [run, database, load_plugin]:
+            mock.assert_not_called()
+        return message
+
+    def test_webhook_without_a_usable_secret_is_refused(self):
+        self.assert_refused(**WEBHOOK)
+        for secret in REFUSED:
+            with self.subTest(secret=secret):
+                message = self.assert_refused(**WEBHOOK, secret=secret)
+                if secret:
+                    self.assertNotIn(str(secret).strip(), message)
+
+    def test_webhook_checks_the_configured_secret(self):
+        for secret in ["0123456789abcdef" * 4, "A-z_9", "x", "x" * 256]:
+            with self.subTest(secret=secret):
+                run, database = Mock(), Mock()
+                with patch("whaleyeah.server.import_module") as load_plugin:
+                    start_server(run, init_database=database, plugins=PLUGINS, **WEBHOOK, secret=secret)
+                self.assertEqual(run.call_args.kwargs["secret_token"], secret)
+                self.assertEqual(run.call_args.kwargs["webhook_url"], WEBHOOK["webhook"])
+                # So that the checks in assert_refused() can fail.
+                database.assert_called_once()
+                load_plugin.assert_called_once()
+
+    def test_debug_log_hides_the_secret_of_a_webhook_only(self):
+        def run(application, **kwargs):
+            async def set_webhook():
+                bot = await FakeTelegram().make_bot()
+                await bot.set_webhook(WEBHOOK["webhook"], secret_token=kwargs.get("secret_token"))
+
+            asyncio.run(set_webhook())
+            logging.getLogger("some.library").info("a chat message")
+
+        log = start_server(run, **WEBHOOK, secret="webhook-password", log_level="debug")
+        self.assertIn("endpoint `setWebhook` with parameters", log)
+        self.assertIn("'secret_token': '****************'", log)
+        self.assertNotIn("webhook-password", log)
+
+        for secret in ["", "chat", 7]:
+            with self.subTest(secret=secret):
+                self.assertIn(" - a chat message\n", start_server(run, secret=secret, log_level="debug"))
+
+    def test_polling_needs_no_secret(self):
+        for settings in [{}, *({"secret": secret} for secret in REFUSED)]:
+            with self.subTest(settings=settings):
+                run = Mock()
+                start_server(run, **settings)
+                run.assert_called_once()
+                self.assertNotIn("webhook_url", run.call_args.kwargs)
+
+
+if __name__ == "__main__":
+    unittest.main()

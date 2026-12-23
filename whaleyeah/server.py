@@ -1,5 +1,6 @@
 import logging
 import json
+import re
 
 from os import PathLike
 from importlib import import_module
@@ -41,6 +42,19 @@ async def _helper(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         )
     )
 
+def _check_webhook_secret(secret: object) -> None:
+    """Refuse to start with a webhook that would accept forged updates."""
+    if (
+        not isinstance(secret, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", secret)
+        or secret == "optional-for-webhook-security"  # published in earlier versions of config.sample.json
+    ):
+        raise SystemExit(
+            'The configuration has a "webhook" but no usable "secret", so anybody could send forged updates. '
+            'Set "secret" to the output of "openssl rand -hex 32". Telegram allows 1 to 256 characters '
+            'out of A-Z, a-z, 0-9, "_" and "-"; values from config.sample.json are refused.'
+        )
+
 def serve_config(config: PathLike) -> None:
     with open(config, "r", encoding="utf-8") as f:
         config: dict = json.load(f)
@@ -60,6 +74,10 @@ def serve_config(config: PathLike) -> None:
     logging.getLogger("httpx2").setLevel(logging.WARNING)
     logger = logging.getLogger(__name__)
 
+    if "webhook" in config:
+        _check_webhook_secret(config.get("secret"))
+        # At debug level, PTB logs the parameters of setWebhook.
+        formatter.credentials.append(config["secret"])
 
     md_config = config.get("markdown_customize", {})
 
@@ -160,7 +178,7 @@ def _run(app: Application, config: dict) -> None:
             webhook_url=config["webhook"],
             url_path=config["webhook"].split("://")[-1].split("/", maxsplit=1)[-1],
             allowed_updates=Update.ALL_TYPES,
-            secret_token=None if "secret" not in config else config["secret"],
+            secret_token=config["secret"],
         )
     else:
         logger.info(f"Start polling mode...")

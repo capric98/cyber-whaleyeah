@@ -15,6 +15,13 @@
    ./control.sh logs
    ```
 
+With `webhook` in the configuration, `secret` is mandatory: Telegram sends it
+with every update, and the bot rejects requests without it as forged. Generate
+one with `openssl rand -hex 32`. Telegram allows 1 to 256 characters out of
+`A-Z`, `a-z`, `0-9`, `_` and `-`. The bot refuses to start if the secret is
+missing, invalid or the value from `config.sample.json`. Polling mode, without
+`webhook`, needs no secret.
+
 Use `control.sh` to control the bot after the initial deployment:
 
 | Command | Action |

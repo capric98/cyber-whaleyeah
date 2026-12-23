@@ -4,7 +4,7 @@
     "listen": "0.0.0.0:10000",
     "↓DELETE_webhook_KEY_if_you_want_to_use_polling_mode": "",
     "webhook": "https://bot.domain.io/path",
-    "secret": "optional-for-webhook-security",
+    "secret": "<REPLACE with the output of: openssl rand -hex 32>",
     "database": {
         "uri": "mongodb://whaleyeah-mongodb:27017",
         "db_name": "whaleyeah",
