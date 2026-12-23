@@ -6,10 +6,11 @@ import unittest
 from unittest.mock import AsyncMock, patch
 import warnings
 
+from telegram import Message
 from telegram.constants import ParseMode
 from telegram.error import BadRequest, Forbidden, RetryAfter
 
-from fake_telegram import FakeTelegram, flood
+from fake_telegram import GROUP, FakeTelegram, flood, message
 from whaleyeah.tg import delivery
 from whaleyeah.tg.delivery import Delivery, ReplyUndeliverable, retry_after_seconds
 
@@ -332,6 +333,22 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.notified(), [3])
         self.assertEqual(await notification, [1, 3])
         self.assertEqual(self.notified(), [3, 1])
+
+
+class DeletionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_deletion_is_only_logged(self):
+        telegram = FakeTelegram()
+        bot = await telegram.make_bot()
+        command = Message.de_json(message("/say news", message_id=7), bot)
+        await Delivery(bot).delete(command)
+        self.assertEqual(telegram.sent("deleteMessage"), [{"chat_id": GROUP["id"], "message_id": 7}])
+
+        telegram.errors["deleteMessage"] = "Bad Request: message can't be deleted"
+        with self.assertLogs("whaleyeah.tg.delivery", "WARNING") as logs:
+            await Delivery(bot).delete(command)
+        [line] = logs.output
+        self.assertRegex(line, rf"chat {GROUP["id"]}: Message can't be deleted")
+        self.assertNotIn("news", line)
 
 
 if __name__ == "__main__":

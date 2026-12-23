@@ -13,7 +13,7 @@ from datetime import timedelta
 from typing import Any, Protocol
 
 from telegram import Bot, Message
-from telegram.error import ChatMigrated, Forbidden, RetryAfter
+from telegram.error import ChatMigrated, Forbidden, RetryAfter, TelegramError
 from telegram.warnings import PTBDeprecationWarning
 
 
@@ -190,6 +190,13 @@ class Delivery:
         chat_ids = list(chat_ids)
         reached = await asyncio.gather(*map(reaches, chat_ids))
         return [chat_id for chat_id, was_reached in zip(chat_ids, reached, strict=True) if was_reached]
+
+    async def delete(self, message: Message) -> None:
+        """Delete a message, such as a command that is done. In a group, the bot may lack the right to; then log that."""
+        try:
+            await message.delete()
+        except TelegramError as e:
+            logger.warning(f"could not delete a message in chat {message.chat_id}: {e}")
 
     async def send[T](
         self,
