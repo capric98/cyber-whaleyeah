@@ -16,6 +16,7 @@ from telegram.warnings import PTBDeprecationWarning
 from whaleyeah import rich_message
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.gemini.interactions import InteractionStream
+from whaleyeah.tg import delivery
 from whaleyeah.tg.media import (
     AttachmentDownloadError,
     AttachmentTooLargeError,
@@ -260,8 +261,8 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             patch("whaleyeah.rich_message.send_rich_message_draft", self.drafts),
             patch("whaleyeah.rich_message.RICH_DRAFT_INTERVAL", 0.01),
             patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
-            patch("whaleyeah.rich_message._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(rich_message._chat_gates, clear=True),
+            patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
+            patch.dict(delivery.chat_gates, clear=True),
             patch.object(rich_message.RichDraftStream, "update", record_update),
         ]:
             patcher.start()

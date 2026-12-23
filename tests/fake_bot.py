@@ -13,8 +13,9 @@ from telegram.request import HTTPXRequest
 from fake_database import FakeHistory
 from fake_server import running_server
 from fake_telegram import ADMIN, GROUP, FakeTelegram, message
-from whaleyeah import iwaku, rich_message
+from whaleyeah import iwaku
 from whaleyeah.database import init_database, mob
+from whaleyeah.tg import delivery
 
 
 class BotTestCase(unittest.IsolatedAsyncioTestCase):
@@ -37,9 +38,9 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
             patch("whaleyeah.database.AsyncIOMotorClient", return_value=mongo),
             patch.dict(mob.__dict__),
             patch.dict(iwaku._iwaku_uid_whitelist, clear=True),
-            patch.dict(rich_message._chat_gates, clear=True),
-            patch.object(rich_message, "_CHAT_MESSAGE_GAP", 0.0),
-            patch.object(rich_message, "_GROUP_MESSAGE_GAP", 0.0),
+            patch.dict(delivery.chat_gates, clear=True),
+            patch.object(delivery, "_CHAT_MESSAGE_GAP", 0.0),
+            patch.object(delivery, "_GROUP_MESSAGE_GAP", 0.0),
         ]:
             self.enterContext(patcher)
         for library in [httpx, httpx2]:  # the AI services use httpx2

@@ -13,9 +13,10 @@ from telegram.warnings import PTBDeprecationWarning
 
 from whaleyeah import rich_message
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
-from whaleyeah.rich_message import (
+from whaleyeah.rich_message import RichDraftStream
+from whaleyeah.tg import delivery
+from whaleyeah.tg.delivery import (
     ReplyUndeliverable,
-    RichDraftStream,
     check_flood_control,
     pause_chat,
     retry_after_seconds,
@@ -39,10 +40,10 @@ class DraftIntervalTests(unittest.TestCase):
         self.assertLessEqual(3 * gap, rich_message.RICH_DRAFT_INTERVAL)
 
     def test_group_message_gap_stays_below_twenty_a_minute(self):
-        self.assertLess(int(60 / rich_message._GROUP_MESSAGE_GAP) + 1, 20 + 1)
-        self.assertEqual(rich_message._message_gap(42), rich_message._CHAT_MESSAGE_GAP)
+        self.assertLess(int(60 / delivery._GROUP_MESSAGE_GAP) + 1, 20 + 1)
+        self.assertEqual(delivery._message_gap(42), delivery._CHAT_MESSAGE_GAP)
         for group in (-42, -1001234567890, "@channel"):
-            self.assertEqual(rich_message._message_gap(group), rich_message._GROUP_MESSAGE_GAP)
+            self.assertEqual(delivery._message_gap(group), delivery._GROUP_MESSAGE_GAP)
 
 
 class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
@@ -64,8 +65,8 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         for patcher in [
             patch("whaleyeah.rich_message.send_rich_message_draft", record_draft),
             patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
-            patch("whaleyeah.rich_message._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(rich_message._chat_gates, clear=True),
+            patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
+            patch.dict(delivery.chat_gates, clear=True),
         ]:
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -276,11 +277,11 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
                 stream.update("a")
                 await asyncio.sleep(0.01)
             await retry_on_flood(AsyncMock(), chat_id=2)
-            self.assertIn(1, rich_message._chat_gates)
+            self.assertIn(1, delivery.chat_gates)
             await asyncio.sleep(0.06)
             # Any new chat sweeps idle ones, streamed or not.
             await retry_on_flood(AsyncMock(), chat_id=3)
-            self.assertEqual(list(rich_message._chat_gates), [3])
+            self.assertEqual(list(delivery.chat_gates), [3])
 
     async def test_final_reply_flood_pauses_drafts_in_the_chat(self):
         async with RichDraftStream(self.bot, chat_id=1, draft_id=2, interval=0.01) as other:
@@ -324,10 +325,10 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         for stream in streams:
             await asyncio.wait_for(stream.aclose(), 0.5)
         self.assertEqual(self.sent(), [])
-        self.assertEqual(rich_message._chat_gates[1].queued, 0)
+        self.assertEqual(delivery.chat_gates[1].queued, 0)
 
     async def test_gates_with_queued_calls_are_not_forgotten(self):
-        gate = rich_message._chat_gate(1)
+        gate = delivery.chat_gate(1)
         far_future = asyncio.get_running_loop().time() + 100
 
         async def queue():
@@ -337,16 +338,16 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         async with gate.turn():
             waiter = asyncio.create_task(queue())
             await asyncio.sleep(0)
-            rich_message._forget_idle_chat_gates(far_future)
-            self.assertIs(rich_message._chat_gates[1], gate)
+            delivery._forget_idle_chat_gates(far_future)
+            self.assertIs(delivery.chat_gates[1], gate)
         # The lock is free again, but the queued call has not resumed yet.
         self.assertFalse(gate._turn.locked())
         self.assertFalse(waiter.done())
-        rich_message._forget_idle_chat_gates(far_future)
-        self.assertIs(rich_message._chat_gates[1], gate)
+        delivery._forget_idle_chat_gates(far_future)
+        self.assertIs(delivery.chat_gates[1], gate)
         await waiter
-        rich_message._forget_idle_chat_gates(far_future)
-        self.assertNotIn(1, rich_message._chat_gates)
+        delivery._forget_idle_chat_gates(far_future)
+        self.assertNotIn(1, delivery.chat_gates)
 
     async def test_queued_reply_gives_up_as_soon_as_a_long_pause_starts(self):
         loop = asyncio.get_running_loop()
@@ -394,7 +395,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ReplyUndeliverable):
                 await asyncio.wait_for(work, 0.5)
         self.assertTrue(cancelled.is_set())
-        self.assertNotIn(stream, rich_message._chat_gates[1].streams)
+        self.assertNotIn(stream, delivery.chat_gates[1].streams)
 
     async def test_guard_does_not_start_work_in_a_chat_paused_too_long(self):
         pause_chat(1, flood(120))
@@ -469,7 +470,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             self.typing.assert_not_awaited()
 
             # A pause ending just in time, but a stalled event loop resuming too late.
-            rich_message._chat_gates.clear()
+            delivery.chat_gates.clear()
             pause_chat(1, flood(0.04))
             loop.call_later(0.035, time.sleep, 0.05)
             async with RichDraftStream(self.bot, chat_id=1, draft_id=4, send_typing=self.record_typing) as stream:
@@ -500,7 +501,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await elsewhere_work, "ok")
 
         # A final reply that finds it out stops the others too, without a fallback.
-        rich_message._chat_gates.clear()
+        delivery.chat_gates.clear()
         fallback = AsyncMock()
         async with RichDraftStream(self.bot, chat_id=1, draft_id=1) as other:
             other_work = asyncio.create_task(other.guard(asyncio.sleep(10)))
@@ -519,7 +520,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             (InvalidToken("Unauthorized"), False),
             (BadRequest("Chat not found"), False),
         ]:
-            rich_message._chat_gates.clear()
+            delivery.chat_gates.clear()
             self.typing.reset_mock()
             self.typing.side_effect = error
             other = RichDraftStream(self.bot, chat_id=1, draft_id=1)
@@ -531,7 +532,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(other.undeliverable, chat_wide)
             self.assertEqual(self.typing.await_count, 1)
 
-        rich_message._chat_gates.clear()
+        delivery.chat_gates.clear()
         self.typing.side_effect = NetworkError("connection reset")
         async with RichDraftStream(
             self.bot, chat_id=1, draft_id=2, send_typing=self.record_typing, typing_interval=0.01, interval=0.01,
@@ -587,8 +588,8 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
 class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         for patcher in [
-            patch("whaleyeah.rich_message._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(rich_message._chat_gates, clear=True),
+            patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
+            patch.dict(delivery.chat_gates, clear=True),
         ]:
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -627,7 +628,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
                 return name
             return send
 
-        with patch.dict(rich_message._chat_gates, clear=True):
+        with patch.dict(delivery.chat_gates, clear=True):
             slow_reply = asyncio.create_task(retry_on_flood(sender("slow", 0.4, in_flight=0.05), chat_id=1))
             await asyncio.sleep(0)
             fast_reply = asyncio.create_task(retry_on_flood(sender("fast", 0.1), chat_id=1))
@@ -637,7 +638,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreaterEqual(attempts["slow"][1], slow_flooded_at + 0.4 - 0.01)
 
     async def test_send_waits_for_an_existing_pause_and_gives_up_on_a_long_one(self):
-        with patch.dict(rich_message._chat_gates, clear=True):
+        with patch.dict(delivery.chat_gates, clear=True):
             loop = asyncio.get_running_loop()
             pause_chat(1, flood(0.2))
             paused_at = loop.time()
@@ -663,7 +664,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RetryAfter):
             await retry_on_flood(long_wait, chat_id=1)
         self.assertEqual(long_wait.await_count, 1)
-        rich_message._chat_gates.clear()
+        delivery.chat_gates.clear()
 
         always = AsyncMock(side_effect=flood(0.01))
         with self.assertRaises(RetryAfter):
@@ -721,7 +722,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
         # The second pause would end past the deadline, so the reply gives up then.
         self.assertEqual(floods.await_count, 2)
         self.assertLess(loop.time() - started, 0.1)
-        rich_message._chat_gates.clear()
+        delivery.chat_gates.clear()
 
         async def slow():
             await asyncio.sleep(0.3)
@@ -736,7 +737,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(loop.time() - started, 0.15)
         queued.assert_not_awaited()
         self.assertEqual(await ahead, "slow")
-        rich_message._chat_gates.clear()
+        delivery.chat_gates.clear()
 
         async def slow_failure():
             await asyncio.sleep(0.1)
@@ -756,7 +757,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
                 sent[chat].append(loop.time())
             return send
 
-        with patch("whaleyeah.rich_message._GROUP_MESSAGE_GAP", 0.1):
+        with patch("whaleyeah.tg.delivery._GROUP_MESSAGE_GAP", 0.1):
             await asyncio.gather(*(retry_on_flood(sender(chat), chat_id=chat) for chat in (-5, -5, 5, 5)))
         group, private = sent[-5], sent[5]
         self.assertGreaterEqual(group[1] - group[0], 0.095)
@@ -764,7 +765,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pause_skips_waiters_that_already_gave_up(self):
         loop = asyncio.get_running_loop()
-        gate = rich_message._chat_gate(1)
+        gate = delivery.chat_gate(1)
         with self.assertRaises(TimeoutError):
             async with asyncio.timeout(0) as expired:
                 await asyncio.sleep(1)
@@ -784,7 +785,7 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
                 return name
             return send
 
-        with patch.dict(rich_message._chat_gates, clear=True):
+        with patch.dict(delivery.chat_gates, clear=True):
             first = asyncio.create_task(retry_on_flood(
                 sender("first", [flood(0.1)]), chat_id=1,
             ))
@@ -812,8 +813,8 @@ class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
             return send
 
         with (
-            patch("whaleyeah.rich_message._CHAT_MESSAGE_GAP", gap),
-            patch.dict(rich_message._chat_gates, clear=True),
+            patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", gap),
+            patch.dict(delivery.chat_gates, clear=True),
         ):
             pause_chat(1, flood(0.1))
             paused_at = loop.time()
@@ -860,8 +861,8 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
             patch("whaleyeah.rich_message.send_rich_message_draft", self.drafts),
             patch("whaleyeah.rich_message.RICH_DRAFT_INTERVAL", 0.01),
             patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
-            patch("whaleyeah.rich_message._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(rich_message._chat_gates, clear=True),
+            patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
+            patch.dict(delivery.chat_gates, clear=True),
             patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.reply_rich_message", self.reply),
         ]:
             patcher.start()
@@ -913,7 +914,7 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
         self.drafts.assert_not_awaited()
         self.reply.assert_not_awaited()
 
-        rich_message._chat_gates.clear()
+        delivery.chat_gates.clear()
         self.message.text = "/openai"
         pause_chat(10, flood(0.1))
         paused_at = asyncio.get_running_loop().time()
@@ -1018,7 +1019,7 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(self.message.reply_text.await_count, 2)
         self.assertEqual(self.message.reply_text.await_args.args, ("plain text failed",))
-        self.assertGreater(rich_message._chat_gates[10].paused_until, asyncio.get_running_loop().time() + 100)
+        self.assertGreater(delivery.chat_gates[10].paused_until, asyncio.get_running_loop().time() + 100)
 
 
 if __name__ == "__main__":

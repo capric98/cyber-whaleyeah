@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 
 from fake_telegram import TOKEN
-from whaleyeah import rich_message
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
+from whaleyeah.tg import delivery
 
 
 FILE_URL = f"https://api.telegram.org/file/bot{TOKEN}/photos/file_1.jpg"
@@ -44,8 +44,8 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
             patch("httpx.AsyncClient", partial(httpx.AsyncClient, transport=transport)),
             patch("whaleyeah.rich_message.send_rich_message_draft", AsyncMock()),
             patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
-            patch("whaleyeah.rich_message._CHAT_MESSAGE_GAP", 0.0),
-            patch.dict(rich_message._chat_gates, clear=True),
+            patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
+            patch.dict(delivery.chat_gates, clear=True),
             patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.reply_rich_message", self.reply_rich),
             patch("whaleyeah.plugins.gemini.gemini_bot.reply_rich_message", self.reply_rich),
         ]:

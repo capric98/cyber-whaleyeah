@@ -4,7 +4,7 @@ from telegram import Message
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
-from whaleyeah.rich_message import reply_text_in_turn
+from whaleyeah.tg.delivery import reply_text_in_turn
 
 
 logger = logging.getLogger(__name__)
