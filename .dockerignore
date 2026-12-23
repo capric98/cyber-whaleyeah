@@ -3,16 +3,15 @@
 .conda
 .venv
 .vscode
-__pycache__
-*.py[cod]
-*.log
+**/__pycache__
+**/*.py[cod]
+**/*.log
 
 database/*
 !database/recover.py
 data
-.env
-etc/config.json
-config.json
+**/.env
+**/config.json
 config.sample.json
 playground.py
 control.sh
