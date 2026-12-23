@@ -13,7 +13,7 @@ from telegram.request import HTTPXRequest
 from fake_bot import BotTestCase
 from fake_features import EchoSettings, create_echo, known_feature
 from fake_server import configured
-from fake_telegram import GROUP, message, shown
+from fake_telegram import GROUP, flood, message, shown
 from whaleyeah import app
 from whaleyeah.__main__ import main
 from whaleyeah.config import FeatureSettings
@@ -175,11 +175,18 @@ class RunningTests(BotTestCase):
         self.assertEqual(self.telegram.updates, [])  # Telegram would send them again.
 
     async def test_no_job_begins_while_the_bot_stops(self):
-        runs, busy, finish = [], asyncio.Event(), asyncio.Event()
+        runs, stalled, busy, finish = [], asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        def stall():
+            if not stalled.is_set():
+                stalled.set()
+                raise flood(0)  # PTB waits for half a second more than it has to, and the updater does not stop before.
 
         async def create(settings, services):
             async def work():
-                runs.append(None)
+                if stalled.is_set():
+                    runs.append(None)
+                    stop_the_bot()  # The next run is due while the bot stops.
             return Feature(job=work)
 
         async def insert_slowly(document):
@@ -187,20 +194,19 @@ class RunningTests(BotTestCase):
             await finish.wait()
 
         with known_feature("clock", create, settings=FeatureSettings, registry=JOBS):
-            await self.start_bot(jobs={"clock": {"type": "repeating", "interval": 0.02, "first": 0.01}})
+            await self.start_bot(jobs={"clock": {"type": "repeating", "interval": 0.05, "first": 0.01}})
+        self.telegram.on_poll = stall
         with patch.object(self.history, "insert_one", insert_slowly):
             async with asyncio.timeout(5):
                 self.queue("message", message("hello"))
                 await busy.wait()
-                while not runs:
+                while self.application.running:
                     await asyncio.sleep(0.01)
-                stop_the_bot()
-                while self.application.job_queue.scheduler.state != 2:  # paused
-                    await asyncio.sleep(0.01)
-            before = len(runs)
             await asyncio.sleep(0.1)
-            self.assertEqual(len(runs), before)
             finish.set()
+            async with asyncio.timeout(5):
+                await self.running
+        self.assertEqual(len(runs), 1)
 
     async def test_network_error_while_polling_is_one_line_in_the_log(self):
         await self.start_bot()

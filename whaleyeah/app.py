@@ -123,11 +123,14 @@ async def receiving(application: Application, settings: Settings, stop: asyncio.
         yield
     finally:
         try:
+            if application.running:
+                # Before the updater, which takes a while to stop if Telegram cannot be reached. PTB itself lets jobs
+                # begin until the very end.
+                application.job_queue.scheduler.pause()
             if application.updater.running:
                 await application.updater.stop()  # Accept nothing new. This raises what ended the polling.
         finally:
             if application.running:
-                application.job_queue.scheduler.pause()  # PTB waits only for the jobs that already run.
                 await application.stop()
 
 
