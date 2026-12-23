@@ -239,11 +239,6 @@ class SauceNao:
     async def from_file(self, file: BinaryIO) -> SauceResponse:
         return await self._search(self.params, {'file': file})
 
-    async def from_url(self, url: str) -> SauceResponse:
-        params = self.params.copy()
-        params['url'] = url
-        return await self._search(params)
-
     async def _search(self, params, files=None):
         async with httpx.AsyncClient() as client:
             resp = await client.post(self.SAUCENAO_URL, params=params, files=files, timeout=_TIMEOUT_)

@@ -1,6 +1,9 @@
 import asyncio
 import logging
 
+from io import BytesIO
+from pathlib import PurePosixPath
+
 from telegram import Update
 from telegram.ext import ContextTypes, CommandHandler
 from telegramify_markdown import markdownify
@@ -72,7 +75,11 @@ async def saucenao_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) 
 
         if pic:
             f = await pic.get_file()
-            resp = await sauce.from_url(f"{f.file_path}")
+            # The file URL contains the bot token, so upload the picture instead of its URL.
+            image = BytesIO(await f.download_as_bytearray())
+            # httpx derives the content type from the suffix; keep the user's file name private.
+            image.name = f"image{PurePosixPath(f.file_path).suffix}"
+            resp = await sauce.from_file(image)
             if resp.results:
                 await target_msg.reply_markdown_v2(_reply_saucenao_results(resp.results), disable_web_page_preview=True)
             else:
