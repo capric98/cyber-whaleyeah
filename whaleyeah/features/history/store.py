@@ -75,8 +75,15 @@ class HistoryStore:
         """Save one or many versions of messages in one transaction.
 
         Of several versions of a message the one with the later edit stays, and any edit wins over none. If this does not
-        decide, a recorded version wins over an imported one, and then the higher revision wins. So it does not matter in
-        which order they are saved. An import never changes a name or an original that is already stored.
+        decide, a recorded version wins over an imported one, and then the higher revision wins. The original is that
+        of the recorded version that wins by the same rule, even if an imported one has a later text. So text and original
+        do not depend on the order in which the versions are saved.
+
+        The name can depend on it. It is stored with the first version, and after that only a recorded version that replaces
+        the stored one changes it.
+
+        Save at most about 1,000 versions at a time. All of them share the time limit of Database.connection(), and the
+        event loop stands still while they are prepared, for tens of milliseconds if there are thousands of long texts.
         """
         # In the same order everywhere, so that two batches cannot wait for each other.
         versions = sorted(versions, key=lambda version: (version.chat_id, version.message_id))
