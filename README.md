@@ -367,9 +367,13 @@ again at the next check, as long as the stream runs. A restart repeats nothing.
 
 `description` in its `settings` may be a list of other texts for the levels,
 beginning with level 1, the highest risk. They are shown as they are, without
-formatting. The first level after a start is not announced. A chat that cannot
-be reached is told at the next check, if the level still differs from the last
-one that it knows.
+formatting. The first level in a new chat is not announced. A chat that cannot be
+reached is told at the next check, if the level still differs from the last one
+that it knows. A level that changed while the bot was away is announced, too.
+
+Both jobs keep in the database what they have announced. While it is away, they
+announce nothing and try again at their next run. An announcement may come twice
+if the bot crashes right after it, or ends before it could be saved.
 
 ## AI commands
 

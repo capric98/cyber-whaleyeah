@@ -9,6 +9,8 @@ from telegram.constants import ParseMode
 
 from ..config import ChatId, ChatIds, FeatureSettings
 from ..feature import Feature, Services
+from ..storage.database import describe
+from ..storage.state import State
 
 
 logger = logging.getLogger(__name__)
@@ -39,31 +41,36 @@ class Settings(FeatureSettings):
 
 async def create(settings: Settings, services: Services) -> Feature:
     # The last level that each chat was told. The first one is only remembered.
-    known_levels: dict[ChatId, int] = {}
+    state = State(services.database, "pizzint")
 
     async def check_level() -> None:
+        try:
+            known_levels = await state.load()
+        except Exception as error:
+            # Nobody knows what the chats were told, so wait for the next check.
+            logger.warning(f"could not check the pizza index without the database: {describe(error)}")
+            return
         try:
             level = await _ask_for_level(services.http)
         except Exception as error:
             logger.warning(f"could not get the pizza index: {type(error).__name__}: {error}")
             return
+        await state.save({str(chat_id): level for chat_id in settings.chat_id if str(chat_id) not in known_levels})
         async with asyncio.TaskGroup() as tasks:
             for chat_id in settings.chat_id:
-                tasks.create_task(tell(chat_id, level))
+                if (known := known_levels.get(str(chat_id), level)) != level:
+                    tasks.create_task(tell(chat_id, known, level))
 
-    async def tell(chat_id: ChatId, level: int) -> None:
-        """Tell a chat if the level is new there. If it cannot be reached, it is tried again at the next check."""
-        known = known_levels.setdefault(chat_id, level)
-        if level == known:
-            return
+    async def tell(chat_id: ChatId, known: int, level: int) -> None:
+        """Tell a chat the new level. If it cannot be reached, it is tried again at the next check."""
         text = f"当前披萨指数：<b>DEFCON {level}</b>"
         if level <= len(settings.description):
             trend = "上升至" if level < known else "下降至"
             text += f"\n披萨指数{trend}{escape(settings.description[level - 1])}"
         if await services.delivery.notify([chat_id], text, parse_mode=ParseMode.HTML):
-            known_levels[chat_id] = level
+            await state.save({str(chat_id): level})  # not earlier, see State
 
-    return Feature(job=check_level)
+    return Feature(job=check_level, close=state.close)
 
 
 async def _ask_for_level(http: httpx.AsyncClient) -> int:

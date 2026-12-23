@@ -455,6 +455,64 @@ class PizzaIndexTests(AnnouncementTestCase):
         ]))
         self.assertEqual(await self.run_job_at(3), [])
 
+    async def test_change_while_the_bot_was_away_is_announced_once(self):
+        await self.start_job("pizzint", chat_id=CHATS)
+        await self.run_job_at(4)
+        text = "当前披萨指数：DEFCON 2\n披萨指数上升至临战等级，五角大楼通宵达旦。"
+        for level, announcements in [(4, []), (2, sorted((chat, text) for chat in CHATS)), (2, [])]:
+            await self.restart_job("pizzint", chat_id=CHATS)
+            self.assertEqual(await self.run_job_at(level), announcements)
+
+    async def test_first_level_in_a_new_chat_is_not_announced(self):
+        await self.start_job("pizzint", chat_id=CHATS[:1])
+        await self.run_job_at(4)
+        await self.restart_job("pizzint", chat_id=CHATS)
+        self.assertEqual([chat for chat, _ in await self.run_job_at(3)], CHATS[:1])
+        await self.restart_job("pizzint", chat_id=CHATS)
+        self.assertEqual([chat for chat, _ in await self.run_job_at(2)], sorted(CHATS))
+
+    async def test_nothing_is_announced_while_the_database_is_away(self):
+        await self.start_job("pizzint", chat_id=CHATS)
+        await self.run_job_at(4)
+        with self.database_is_away():
+            self.assertEqual(await self.run_job_at(3), [])
+        [warning] = self.warnings()
+        self.assertRegex(warning, "could not check the pizza index without the database: .*no connection")
+        self.assertEqual(len(await self.run_job_at(3)), 2)
+        self.assertEqual(self.warnings(), [])
+
+    async def test_level_that_cannot_be_saved_is_not_repeated(self):
+        await self.start_job("pizzint", chat_id=CHATS)
+        with self.state_cannot_be_saved():
+            for level, announcements in [(4, 0), (3, 2), (3, 0)]:
+                self.assertEqual(len(await self.run_job_at(level)), announcements)
+        self.assertRegex(self.warnings()[0], "pizzint: could not save ")
+        self.assertEqual(await self.state("pizzint"), {})
+        await self.run_job_at(3)  # This saves it.
+        await self.restart_job("pizzint", chat_id=CHATS)
+        self.assertEqual(await self.run_job_at(3), [])
+
+    async def test_level_that_could_not_be_saved_is_saved_when_the_bot_stops(self):
+        await self.start_job("pizzint", chat_id=CHATS)
+        await self.run_job_at(4)
+        with self.state_cannot_be_saved():
+            self.assertEqual(len(await self.run_job_at(3)), 2)
+        await self.restart_job("pizzint", chat_id=CHATS)
+        self.assertEqual(await self.run_job_at(3), [])
+
+    async def test_level_is_saved_only_when_it_is_sent(self):
+        await self.start_job("pizzint", chat_id=CHATS)
+        await self.run_job_at(4)
+        sent = self.telegram.delays["sendMessage", CHATS[0]] = asyncio.Event()
+        running = asyncio.create_task(self.run_job_at(3))
+        async with asyncio.timeout(5):
+            while (levels := await self.state("pizzint")) == {str(chat): 4 for chat in CHATS}:
+                await asyncio.sleep(0.01)
+            self.assertEqual(levels, {str(CHATS[0]): 4, str(CHATS[1]): 3})
+            sent.set()
+            await running
+        self.assertEqual(await self.state("pizzint"), {str(chat): 3 for chat in CHATS})
+
 
 if __name__ == "__main__":
     unittest.main()
