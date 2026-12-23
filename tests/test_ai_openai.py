@@ -207,9 +207,23 @@ class AnswerTests(OpenAITestCase):
         )
         self.assertEqual(service.open_streams, 0)
 
+    async def test_error_with_the_status_of_a_success(self):
+        await self.start()
+        for name, service in self.only_openai().items():
+            for error, reason in [
+                ({"message": f"busy, says {KEY}", "code": 502}, f"busy, says {"*" * len(KEY)}"), ("busy", "busy"),
+            ]:
+                with self.subTest(name, error=error):
+                    if service.streams:  # The SDK finds the error, but reads only the usual form.
+                        service.replies = [service.stream([{"type": "", "error": error}])]
+                        reason = reason if isinstance(error, dict) else "An error occurred during streaming"
+                    else:
+                        service.replies = [httpx2.Response(200, json={"error": error})]
+                    self.assertEqual(await self.ask(f"/{name} hi"), [f"❌ 生成内容时出错:\n{reason}"])
+
     async def test_answer_without_choices_is_empty(self):
         await self.start()
-        self.services["chat_whole"].replies = [httpx2.Response(200, json={"error": "overloaded"})]
+        self.services["chat_whole"].replies = [httpx2.Response(200, json={"error": None})]
         self.assertEqual(await self.ask("/chat_whole hi"), ["API未返回错误信息，但回复为空。"])
 
     async def test_connection_that_fails(self):

@@ -130,6 +130,8 @@ class _ChatCompletions(_OpenAI):
     async def _texts(self, items: list[Json]) -> AsyncGenerator[str | None]:
         if not self._stream:
             completion = await self._client.chat.completions.create(messages=items, **self._options)
+            if error := getattr(completion, "error", None):  # Some services report it with the status 200.
+                raise RuntimeError(_reason(error))
             for choice in (completion.choices or [])[:1]:
                 yield choice.message.content
             return
@@ -150,7 +152,7 @@ class _Responses(_OpenAI):
     async def _texts(self, items: list[Json]) -> AsyncGenerator[str | None]:
         if not self._stream:
             response = await self._client.responses.create(input=items, **self._options)
-            if response.status == "failed":
+            if response.status == "failed" or response.error:
                 raise RuntimeError(_reason(response.error))
             yield response.output_text
             return
@@ -171,4 +173,7 @@ def _data_url(file: Attachment) -> str:
 
 
 def _reason(error: object) -> str:
-    return getattr(error, "message", None) or "OpenAI streaming error"
+    match error:
+        case str(text) | {"message": str(text)} | object(message=str(text)) if text:
+            return text
+    return "OpenAI streaming error"
