@@ -240,6 +240,16 @@ effect within five minutes.
 
 ## Import chat history
 
+There are two commands for this, because the history is about to move from
+MongoDB to PostgreSQL:
+
+| Command | Imports into | Used by the bot |
+| --- | --- | --- |
+| `recover.py` | MongoDB | now |
+| `python -m whaleyeah import-history` | PostgreSQL | after the move |
+
+### Into MongoDB
+
 `recover.py` adds older messages to the search history from a Telegram Desktop
 export. Import only exports of the group in `IWAKU_GROUP_ID`, since the search
 covers no other chat. Export a single chat as JSON, then run the import in a
@@ -256,6 +266,41 @@ messages of every chat before the import. `N` keeps them and adds only messages
 that are not stored yet. Like live indexing, the import skips service messages,
 forwards, messages sent through inline bots or as a channel, and messages
 without text. Messages it cannot read are logged and skipped.
+
+### Into PostgreSQL
+
+The bot does not search this database yet. Export the group with Telegram
+Desktop in the format JSON; media files are not needed. Then:
+
+```bash
+python -m whaleyeah import-history --to postgresql://user@host/name result.json
+```
+
+`--to` may be left out once `database.uri` in the configuration names the
+PostgreSQL database. The password can also stand in the environment variable
+`PGPASSWORD`. `-c FILE` names another configuration than `/config.json`.
+
+The command accepts only the export of the supergroup in `IWAKU_GROUP_ID`. In
+private chats and basic groups Telegram numbers the messages differently for
+every account, so an export cannot be matched with what the bot sees. The same
+is true for messages from before the group became a supergroup. They are
+imported only with `--complete`, by which you say that the export covers the
+whole chat, and then replace all such messages that are stored already. Apart
+from these, an import never deletes anything.
+
+Like the bot, the import leaves out forwards, messages sent through inline bots
+or as a channel or the group itself, commands that the bot answers, and messages
+without text. An export does not tell who is a bot, nor the name of this one:
+messages of other bots are left out only if you name each bot with
+`--skip-sender ID`, and `/help@any_bot` counts as a command if this bot answers
+`/help`. Of messages with rich content the text cannot be read; they are left
+out too.
+
+If a message is stored already, the later edit stays, and what the bot itself
+has recorded wins over an import of the same version. So the command can run
+while the bot runs, and again after an interruption. At the end it reports how
+many messages are new, changed, unchanged or left out, and why, and names those
+that it could not read.
 
 ## Notifications
 
