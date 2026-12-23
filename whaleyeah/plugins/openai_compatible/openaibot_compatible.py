@@ -56,7 +56,8 @@ async def xgg_pb_link(text: str, title: str = str(uuid.uuid4())) -> str:
         resp.raise_for_status()
 
         resp = resp.json()
-        url = resp["manageUrl"]
+        # Not "manageUrl", which contains the password to edit the paste.
+        url = resp["url"]
         path = url.split("shz.al/")[-1]
 
     return f"https://shz.al/a/{path}"
@@ -404,7 +405,7 @@ class OpenAICompatibleBot:
             if len(resp_text) > RICH_MESSAGE_MAX_LENGTH:
                 check_flood_control(reply_target.chat_id)
                 pb_url = await xgg_pb_link(resp_text, effective_text)
-                logger.info(f"too long rich response, upload to pastebin: {pb_url}")
+                logger.info("too long rich response, uploaded to pastebin")
                 sent_msg = await retry_on_flood(lambda: reply_target.reply_text(pb_url), chat_id=reply_target.chat_id)
             else:
                 # Plain text keeps the rich reply's turn, so replies stay in order.

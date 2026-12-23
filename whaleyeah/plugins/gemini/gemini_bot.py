@@ -235,7 +235,7 @@ class GeminiBot:
                         if len(resp_text) > RICH_MESSAGE_MAX_LENGTH:
                             check_flood_control(reply_target.chat_id)
                             pb_url = await xgg_pb_link(text=resp_text, title=effective_text)
-                            logger.info(f"too long rich response, upload to pastebin: {pb_url}")
+                            logger.info("too long rich response, uploaded to pastebin")
                             msg = await retry_on_flood(lambda: reply_target.reply_text(pb_url), chat_id=reply_target.chat_id)
                         else:
                             # Plain text keeps the rich reply's turn, so replies stay in order.
