@@ -138,7 +138,7 @@ class LockTests(DatabaseTestCase):
         # The event loop waits for this thread in the end, so it has to go on after the test.
         self.addCleanup(answer.set)
         database = Database(make_conninfo(self.uri, host="database.invalid"))
-        with patch("socket.getaddrinfo", side_effect=lambda *_, **__: answer.wait() and []) as lookup:
+        with patch("socket.getaddrinfo", side_effect=lambda *_, **__: answer.wait(10) and []) as lookup:
             for use in (database.lock, lambda: database):
                 started = monotonic()
                 with patch(f"{MODULE}.DEFAULT_LIMIT", 0.2):
