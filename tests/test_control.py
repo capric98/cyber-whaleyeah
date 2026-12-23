@@ -15,7 +15,7 @@ import unittest
 
 SCRIPT = Path(__file__).parents[1] / "control.sh"
 # Everything that the script finds in PATH besides docker. A real docker must never be among it.
-TOOLS = ["bash", "cat", "date", "dirname", "id", "mkdir", "mv", "rm"]
+TOOLS = ["bash", "cat", "date", "dirname", "grep", "id", "mkdir", "mv", "rm"]
 FOLLOW_LOG = ["compose", "logs", "--tail", "100", "--follow", "whaleyeah"]
 RECORD_CALL = """
 import json, os, subprocess, sys
@@ -111,6 +111,34 @@ class CommandTests(ControlTestCase):
                     self.control(command, **given)
                     seen = {(call["folder"], *call["ids"]) for call in self.calls()}
                     self.assertEqual(seen, {(str(self.project), *expected)})
+
+    def test_each_id_comes_from_the_environment_or_the_env_file_or_this_account(self):
+        uid, gid = str(os.getuid()), str(os.getgid())
+        both = "POSTGRES_PASSWORD=x\nMYUID=12\nMYGID=34\n"
+        # Compose takes a value from .env only if the variable is not in the environment at all: None.
+        for file, given, expected in [
+            (None, {"MYUID": "", "MYGID": ""}, [uid, gid]),
+            (None, {"MYUID": "56"}, ["56", gid]),
+            (None, {"MYGID": "78"}, [uid, "78"]),
+            (both, {}, [None, None]),
+            (both, {"MYUID": "", "MYGID": ""}, [None, None]),
+            (both, {"MYUID": "56"}, ["56", None]),
+            (both, {"MYGID": "78"}, [None, "78"]),
+            (both, {"MYUID": "56", "MYGID": "78"}, ["56", "78"]),
+            ("MYUID=0\nMYGID=0\n", {}, [None, None]),
+            ("MYUID=12\n", {}, [None, gid]),
+            ("MYGID=34\n", {}, [uid, None]),
+            ("MYUID=\nMYGID=\n", {}, [uid, gid]),
+            ("# MYUID=12\nOTHER_MYGID=34\n", {}, [uid, gid]),
+        ]:
+            with self.subTest(file=file, given=given):
+                env_file = self.project / ".env"
+                env_file.unlink(missing_ok=True)
+                if file is not None:
+                    env_file.write_text(file)
+                done = self.control("build", "--no-logs", **given)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "", ""))
+                self.assertEqual([call["ids"] for call in self.calls()], [expected])
 
     def test_wrong_arguments_do_nothing(self):
         for arguments in [

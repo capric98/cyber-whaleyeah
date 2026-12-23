@@ -19,8 +19,9 @@ Options:
 Restart and build affect only the bot. PostgreSQL must already be running and
 healthy before build. Backup needs only PostgreSQL, and works while the bot
 runs. Compose needs POSTGRES_PASSWORD in .env for every command; README.md
-shows how to create it. MYUID/MYGID default to the current account's UID/GID;
-export them before running this script to use different IDs.
+shows how to create it. The containers run with the IDs MYUID and MYGID. Each
+of them comes from the environment, otherwise from .env, otherwise from the
+current account.
 EOF
 }
 
@@ -79,8 +80,16 @@ fi
 
 # Resolve Compose files and bind mounts relative to this script, from any cwd.
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-MYUID="${MYUID:-$(id -u)}"
-MYGID="${MYGID:-$(id -g)}"
+# Compose prefers the environment to .env, even if the variable there is empty. So leave an ID
+# that only .env has unset: export does not pass on an unset variable.
+if [[ -z "${MYUID:-}" ]]; then
+    unset MYUID
+    grep -qs '^MYUID=.' .env || MYUID="$(id -u)"
+fi
+if [[ -z "${MYGID:-}" ]]; then
+    unset MYGID
+    grep -qs '^MYGID=.' .env || MYGID="$(id -g)"
+fi
 export MYUID MYGID
 
 case "$action" in
