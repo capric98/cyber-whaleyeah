@@ -85,6 +85,8 @@ class FakeTelegram(BaseRequest):
         self.files: dict[str, bytes] = {}  # by file path, which is also the file id
         # What Telegram complains about, by method or by method and chat id.
         self.errors: dict[str | tuple[str, int], str] = {}
+        # What Telegram answers only after an event, by method and chat id.
+        self.delays: dict[tuple[str, int], asyncio.Event] = {}
         self.updates: list[dict[str, Any]] = []  # those that the bot has not confirmed yet
         self.new_update = asyncio.Event()
         self.on_poll = lambda: None  # called when the bot asks for updates
@@ -122,6 +124,8 @@ class FakeTelegram(BaseRequest):
         parameters = request_data.parameters if request_data else {}
         if name != "getUpdates":  # The bot repeats this all the time.
             self.calls.append((name, parameters))
+        if delay := self.delays.get((name, parameters.get("chat_id"))):
+            await delay.wait()
         if error := self.errors.get(name) or self.errors.get((name, parameters.get("chat_id"))):
             code = {"Unauthorized": 401, "Forbidden": 403}.get(error.split(":")[0], 400)
             return code, json.dumps({"ok": False, "error_code": code, "description": error}).encode()

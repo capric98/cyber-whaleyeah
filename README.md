@@ -147,6 +147,26 @@ that are not stored yet. Like live indexing, the import skips service messages,
 forwards, messages sent through inline bots or as a channel, and messages
 without text. Messages it cannot read are logged and skipped.
 
+## Notifications
+
+An entry of `jobs` runs on a schedule. `type` names the method of
+python-telegram-bot's `JobQueue` that sets it, without `run_`, and the other
+keys next to it are the arguments of that method. `settings` belongs to the job.
+
+`bilivestalker` announces when a room on live.bilibili.com starts to stream:
+
+```json
+"bilivestalker": {
+    "type": "repeating",
+    "interval": 60,
+    "settings": {"rooms": [12345, 678910], "chat_id": [-1001145141919810]}
+}
+```
+
+`chat_id` is one chat or a list. Each stream is announced once in every chat. A
+chat that cannot be reached is tried again at the next check, as long as the
+stream runs. After a restart, the bot announces running streams again.
+
 ## Gemini
 
 The Gemini plugin uses the Interactions API with `google-genai==3.11.0` and

@@ -1,11 +1,10 @@
 """Check when jobs run, and what they announce."""
 
-import contextlib
+import asyncio
 from datetime import UTC, datetime, timedelta
 import unittest
 
 import httpx
-from telegram.error import BadRequest
 
 from fake_bot import BotTestCase
 from fake_telegram import GROUP, PRIVATE_CHAT, shown
@@ -59,6 +58,19 @@ class AnnouncementTestCase(BotTestCase):
     def announcements(self):
         return sorted((sent["chat_id"], shown(sent)) for sent in self.telegram.sent("sendMessage"))
 
+    async def run_job_with_one_chat_failing_and_one_slow(self):
+        """Check that the job waits for the slow chat, and return the chats that it tried."""
+        self.telegram.errors["sendMessage", CHATS[0]] = "Bad Request: chat not found"
+        answered = self.telegram.delays["sendMessage", CHATS[1]] = asyncio.Event()
+        running = asyncio.create_task(self.run_job())
+        async with asyncio.timeout(5):
+            while "Chat not found" not in self.log.getvalue() or len(self.telegram.sent("sendMessage")) < len(CHATS):
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
+            self.assertFalse(running.done())
+            answered.set()
+            return [chat for chat, _ in await running]
+
 
 class BilibiliTests(AnnouncementTestCase):
     def setUp(self):
@@ -75,6 +87,7 @@ class BilibiliTests(AnnouncementTestCase):
     def answer(self, request):
         self.assertEqual(request.url.path, "/room/v1/Room/get_info")
         self.assertIn("Mozilla/5.0", request.headers["User-Agent"])  # The bot poses as a browser.
+        self.assertEqual(set(request.extensions["timeout"].values()), {5})
         return httpx.Response(200, json=self.rooms[int(request.url.params["room_id"])])
 
     async def test_start_of_a_stream_is_announced_once_in_every_chat(self):
@@ -120,13 +133,79 @@ class BilibiliTests(AnnouncementTestCase):
         self.rooms[12345] = streaming
         self.assertEqual(await self.run_job(), [])
 
-    async def test_unreachable_chat_does_not_hold_up_the_others(self):
+    async def test_next_stream_may_begin_between_two_checks(self):
+        await self.start_job("bilivestalker", rooms=[12345], chat_id=GROUP["id"])
+        for live_time, announcements in [
+            ("2026-12-23 20:00:00", 1), ("2026-12-23 20:00:00", 0), ("2026-12-23 21:00:00", 1),
+        ]:
+            self.set_room(12345, 1, "唱歌", live_time)
+            self.assertEqual(len(await self.run_job()), announcements)
+
+    async def test_time_of_a_stream_may_be_missing(self):
+        await self.start_job("bilivestalker", rooms=[12345], chat_id=GROUP["id"])
+        for live_status, live_time, announcements in [
+            (1, None, 1), (1, None, 0), (1, "2026-12-23 20:00:00", 0),
+            (0, None, 0),
+            (1, "2026-12-23 21:00:00", 1), (1, None, 0), (1, "2026-12-23 21:00:00", 0),
+        ]:
+            self.set_room(12345, live_status, "唱歌", live_time)
+            if live_time is None:
+                del self.rooms[12345]["data"]["live_time"]
+            self.assertEqual(len(await self.run_job()), announcements)
+
+    async def test_failing_room_does_not_stop_the_others(self):
+        def refuse(request):
+            raise httpx.ConnectTimeout("")
+
+        await self.start_job("bilivestalker", rooms=[12345, 678910], chat_id=GROUP["id"])
+        self.set_room(678910, 1, "画画", "2026-12-23 20:30:00")
+        self.websites["api.live.bilibili.com"] = lambda request: (
+            refuse(request) if request.url.params["room_id"] == "12345" else self.answer(request)
+        )
+        [(_, line)] = await self.run_job()
+        self.assertIn("画画", line)
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*12345.*ConnectTimeout")
+        self.assertNotIn("678910", self.log.getvalue())
+
+    async def test_rooms_are_checked_at_the_same_time(self):
+        asked = set()
+        all_asked = asyncio.Event()
+
+        async def answer_when_all_are_asked(request):
+            asked.add(request.url.params["room_id"])
+            if len(asked) == 2:
+                all_asked.set()
+            await all_asked.wait()
+            return self.answer(request)
+
+        self.websites["api.live.bilibili.com"] = answer_when_all_are_asked
+        await self.start_job("bilivestalker", rooms=[12345, 678910], chat_id=GROUP["id"])
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        async with asyncio.timeout(5):
+            self.assertEqual(len(await self.run_job()), 1)
+
+    async def test_room_that_is_listed_twice_is_announced_once(self):
+        await self.start_job("bilivestalker", rooms=[12345, 12345], chat_id=GROUP["id"])
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        self.assertEqual(len(await self.run_job()), 1)
+
+    async def test_unreachable_chat_is_tried_again_while_the_stream_runs(self):
         await self.start_job("bilivestalker", rooms=[12345], chat_id=CHATS)
         self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
-        self.telegram.errors["sendMessage", CHATS[0]] = "Bad Request: chat not found"
-        with contextlib.suppress(BadRequest):
-            await self.run_job()
-        self.assertIn(CHATS[1], [chat for chat, _ in self.announcements()])
+        self.assertCountEqual(await self.run_job_with_one_chat_failing_and_one_slow(), CHATS)
+        self.assertEqual([chat for chat, _ in await self.run_job()], CHATS[:1])
+        self.telegram.errors.clear()
+        self.assertEqual([chat for chat, _ in await self.run_job()], CHATS[:1])
+        self.assertEqual(await self.run_job(), [])
+
+    async def test_missed_announcement_is_not_made_after_the_stream(self):
+        await self.start_job("bilivestalker", rooms=[12345], chat_id=GROUP["id"])
+        self.set_room(12345, 1, "唱歌", "2026-12-23 20:00:00")
+        self.telegram.errors["sendMessage"] = "Bad Request: chat not found"
+        await self.run_job()
+        self.telegram.errors.clear()
+        self.set_room(12345, 0)
+        self.assertEqual(await self.run_job(), [])
 
 
 class PizzaIndexTests(AnnouncementTestCase):
@@ -137,6 +216,7 @@ class PizzaIndexTests(AnnouncementTestCase):
     def answer(self, request):
         self.assertEqual(request.url.path, "/api/dashboard-data")
         self.assertIn("Mozilla/5.0", request.headers["User-Agent"])
+        self.assertEqual(set(request.extensions["timeout"].values()), {5})
         return httpx.Response(200, json=self.dashboard)
 
     async def run_job_at(self, level):
