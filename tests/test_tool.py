@@ -9,7 +9,7 @@ import psycopg
 
 from whaleyeah import tool
 from whaleyeah.storage.status import NotReady
-from whaleyeah.tool import Problem, Progress, duration, id_list, run_tool
+from whaleyeah.tool import Ids, Problem, Progress, duration, run_tool
 
 
 def hide(text):
@@ -77,9 +77,16 @@ class WordingTests(unittest.TestCase):
             self.assertEqual(duration(seconds), text)
 
     def test_id_list(self):
-        self.assertEqual(id_list([3, "a"]), "3, a")
-        self.assertRegex(id_list(range(50)), r"^0, .*, 49$")
-        self.assertRegex(id_list(range(1051)), r"^0, .*, 49 and 1,001 more$")
+        ids = Ids()
+        self.assertEqual((len(ids), bool(ids)), (0, False))
+        for number in range(1051):
+            ids.add(number)
+            if number == 1:
+                self.assertEqual(str(ids), "0, 1")
+            if number == 49:
+                self.assertRegex(str(ids), r"^0, .*, 49$")
+        self.assertRegex(str(ids), r"^0, .*, 49 and 1,001 more$")
+        self.assertEqual(len(ids), 1051)
 
     def test_progress_is_shown_now_and_then(self):
         output, clock = io.StringIO(), [100]

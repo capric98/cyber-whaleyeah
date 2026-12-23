@@ -1,7 +1,8 @@
 """A MongoDB in memory. It delivers documents as PyMongo's AsyncMongoClient does, and knows nothing that could write."""
 
+import itertools
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,23 +11,23 @@ from pymongo import AsyncMongoClient
 from pymongo.asynchronous.cursor import AsyncCursor
 
 from fake_database import matches
-from fake_telegram import message
+from fake_telegram import MEMBER, message
 from whaleyeah.legacy.history import mongodb
 
 
 ADDRESS = "mongodb://bot:hunter2@whaleyeah-mongodb:27017"
 
 
-def recorded(text=None, *, update_id, kind="message", **fields):
+def recorded(text=None, *, update_id, kind="message", sender=MEMBER, **fields):
     """Return a document as the present recorder stores it."""
-    sent = message(text, **fields)
+    sent = message(text, sender=sender, **fields)
     return document_of({"update_id": update_id, kind: sent}, sent)
 
 
 def document_of(content, sent):
     return {
         "from": sent["from"]["id"], "chat": sent["chat"]["id"], "mid": sent["message_id"],
-        "text": sent.get("text") or sent.get("caption"), "date": datetime.fromtimestamp(sent["date"]), "json": json.dumps(content),
+        "text": sent.get("text") or sent.get("caption"), "date": datetime.fromtimestamp(sent["date"], UTC), "json": json.dumps(content),
         "tokens": ["not", "needed"],
     }
 
@@ -49,18 +50,24 @@ def examples():
 
 
 class FakeMongoDB:
-    """Install it with `with fake_mongodb.installed():`. Documents without an _id get one in the order of their insertion."""
+    """Install it with `with mongodb.installed():`."""
 
     def __init__(self):
         self.collections = {}
+        self.clock = datetime(2026, 1, 1, tzinfo=UTC)  # when documents are inserted, which their ids tell
+        self.counter = itertools.count(1)
+        self.queries = []  # of all calls of find()
         self.error = None  # raised by the next request
         self.on_batch = lambda: None  # called before each batch
 
     def insert(self, *documents, name="whaleyeah"):
         for document in documents:
             # Numbers and times come back as they do from a server.
-            stored = bson.decode(bson.encode({"_id": bson.ObjectId(), **document}))
+            stored = bson.decode(bson.encode({"_id": self.next_id(), **document}))
             self.collections.setdefault(name, []).append(stored)
+
+    def next_id(self):
+        return bson.ObjectId(int(self.clock.timestamp()).to_bytes(4) + next(self.counter).to_bytes(8))
 
     @property
     def documents(self):
@@ -103,6 +110,7 @@ class _Collection:
 
     def find(self, *arguments, **options):
         AsyncCursor(self.real, *arguments, **options)  # checks the arguments
+        self.server.queries.append(arguments[0])
         return _Cursor(self, *arguments, **options)
 
     def server_answers(self):
@@ -114,11 +122,12 @@ class _Collection:
 class _Cursor:
     """Goes through an index: it sees what is added behind its place meanwhile, but not what is added before it."""
 
-    def __init__(self, collection, query, projection, *, sort):
+    def __init__(self, collection, query, projection, *, sort, limit=None):
         self.collection, self.query = collection, query
         self.left_out = [field for field, wanted in projection.items() if not wanted]
         [(self.key, self.direction)] = sort
         self.place = None
+        self.limit = limit
 
     async def __aenter__(self):
         return self
@@ -132,7 +141,7 @@ class _Cursor:
         found = sorted(
             [document for document in self.collection.documents if self.is_ahead(document) and matches(document, self.query)],
             key=lambda document: document[self.key], reverse=self.direction == -1,
-        )[:length]
+        )[:length if self.limit is None else min(length, self.limit)]
         if found:
             self.place = found[-1][self.key]
         return [{field: value for field, value in document.items() if field not in self.left_out} for document in found]

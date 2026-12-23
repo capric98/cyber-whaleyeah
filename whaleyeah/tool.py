@@ -7,7 +7,7 @@ unexpected error only the kind and the place are shown.
 import asyncio
 import time
 import traceback
-from collections.abc import Coroutine, Iterator, Sequence
+from collections.abc import Coroutine, Iterator
 from typing import Any
 
 import psycopg
@@ -18,7 +18,7 @@ from .storage.status import NotReady, names_mongodb
 
 
 PROGRESS_INTERVAL = 10  # seconds
-LISTED = 50  # ids
+LISTED = 50  # so many ids are named
 
 
 class Problem(Exception):
@@ -86,10 +86,24 @@ def duration(seconds: float) -> str:
     return f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
 
 
-def id_list(ids: Sequence[object]) -> str:
-    """List ids, but not thousands of them."""
-    more = len(ids) - LISTED
-    return ", ".join(map(str, ids[:LISTED])) + (f" and {more:,} more" if more > 0 else "")
+class Ids:
+    """Counts what has an id, and names the first of them."""
+
+    def __init__(self) -> None:
+        self._number = 0
+        self._first: list[str] = []
+
+    def add(self, name: object) -> None:
+        self._number += 1
+        if len(self._first) < LISTED:
+            self._first.append(str(name))
+
+    def __len__(self) -> int:
+        return self._number
+
+    def __str__(self) -> str:
+        more = self._number - len(self._first)
+        return ", ".join(self._first) + (f" and {more:,} more" if more else "")
 
 
 class Progress:

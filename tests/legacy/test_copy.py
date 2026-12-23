@@ -8,49 +8,16 @@ from unittest.mock import patch
 
 from fake_server import configured
 from fake_telegram import FakeTelegram
-from integration.postgres import DatabaseTestCase
-from legacy.fake_mongodb import ADDRESS, FakeMongoDB, document_of, examples, old_import, recorded
+from legacy.fake_mongodb import ADDRESS, document_of, examples, old_import, recorded
+from legacy.move import GROUP_ID, MoveTestCase
 from whaleyeah.features.history.store import HistoryStore
 from whaleyeah.legacy.history import mongodb
 from whaleyeah.legacy.history.__main__ import main
-from whaleyeah.legacy.history.copying import copy, read_document
-from whaleyeah.legacy.history.mongodb import old_history
+from whaleyeah.legacy.history.copying import read_document
 from whaleyeah.storage import status
 from whaleyeah.storage.database import Database
 from whaleyeah.storage.status import NotReady, Status, only_tool
-from whaleyeah.tg.commands import NON_ASCII, CommandRule
-
-
-GROUP_ID = -1001145141919
-
-
-class MoveTestCase(DatabaseTestCase):
-    """An old history in a fake MongoDB and empty tables."""
-
-    async def asyncSetUp(self):
-        await super().asyncSetUp()
-        self.mongodb = FakeMongoDB()
-        self.enterContext(self.mongodb.installed())
-        self.database = await self.enterAsyncContext(Database(self.uri))
-        self.query("TRUNCATE messages, message_originals, feature_state")
-
-    async def copy(self):
-        """Copy the documents, and return the report without its first line."""
-        self.output = io.StringIO()
-        with contextlib.redirect_stdout(self.output):
-            async with old_history(ADDRESS, "whaleyeah") as source:
-                self.assertIs(True, await copy(
-                    source, self.database, chats=[GROUP_ID, -1002], commands=CommandRule(["help", "gemini", NON_ASCII], None),
-                ))
-        return [" ".join(line.split()) for line in self.output.getvalue().splitlines()[1:]]
-
-    async def status(self):
-        return (await status.read_status(self.database))[0]
-
-    def stored(self, columns="message_id, text"):
-        return self.query(f"""
-            SELECT {columns} FROM messages LEFT JOIN message_originals AS o USING (chat_id, message_id) ORDER BY chat_id, message_id
-        """)
+from whaleyeah.tg.commands import CommandRule
 
 
 class CopyTests(MoveTestCase):
@@ -63,7 +30,7 @@ class CopyTests(MoveTestCase):
             "2 left out: forwarded", "2 left out: from chats that are not configured",
             "2 left out: sent by a bot, as a channel or as the group itself", "1 left out: sent through an inline bot",
         ])
-        self.assertEqual(self.stored("message_id, kind, text, sender_name, recorded, messages.revision, o.revision"), [
+        self.assertEqual(self.stored("message_id, kind, text, sender_name, recorded, m.revision, o.revision"), [
             (1, "text", "今天天气很好，数据库迁移完成了", "李雷 Li", True, 1000, 1000),
             (5, "photo", "看图 数据库迁移", "李雷 Li", True, 1004, 1004),
             (18, "text", "改过的字", "李雷 Li", True, 1018, 1018),
@@ -145,7 +112,7 @@ class RepetitionTests(MoveTestCase):
             for number in range(1, 31, 3)
         ])
         await self.copy()
-        whole = self.stored("messages::text, o::text")
+        whole = self.stored("m::text, o::text")
         await status.end_verification(self.database, matches=True)
 
         save = HistoryStore.save
@@ -163,7 +130,7 @@ class RepetitionTests(MoveTestCase):
         self.assertEqual(len(self.stored()), 13)
         self.assertIs(await self.status(), Status.UNVERIFIED)
         await self.copy()
-        self.assertEqual(self.stored("messages::text, o::text"), whole)
+        self.assertEqual(self.stored("m::text, o::text"), whole)
 
     async def test_nothing_is_emptied_if_there_is_nothing_to_copy(self):
         self.mongodb.insert(recorded("one", update_id=1, message_id=1))

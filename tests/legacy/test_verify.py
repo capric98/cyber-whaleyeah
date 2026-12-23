@@ -1,0 +1,454 @@
+"""Check that `verify` accepts what is right, and notices everything that is not."""
+
+import asyncio
+import contextlib
+from datetime import UTC, datetime, timedelta
+import io
+import re
+from unittest.mock import patch
+
+from psycopg.errors import ReadOnlySqlTransaction
+
+from fake_export import GROUP_ID, edited, exported, service, write_export
+from fake_server import configured
+from fake_telegram import BOT_ID, FakeTelegram
+from legacy.fake_mongodb import ADDRESS, document_of, examples, old_import, recorded
+from legacy.move import MoveTestCase
+from test_history_messages import marked
+from whaleyeah.features.history.store import HistoryStore, Version
+from whaleyeah.legacy.history import mongodb
+from whaleyeah.legacy.history.__main__ import main
+from whaleyeah.legacy.history.tables import tables_at_one_moment
+from whaleyeah.storage import status
+from whaleyeah.storage.database import Database
+from whaleyeah.storage.status import NotReady, Status, only_tool
+from whaleyeah.tool import Problem
+
+
+class VerifyTestCase(MoveTestCase):
+    async def move(self):
+        """A small history that contains every kind of row, copied and imported."""
+        self.mongodb.insert(
+            recorded("only recorded", update_id=1, message_id=1), recorded("recorded and exported", update_id=2, message_id=2),
+            recorded("sent", update_id=3, message_id=3), recorded("edited", update_id=4, message_id=3, kind="edited_message", edit_date=1600000000),
+            recorded("later edited", update_id=5, message_id=4), recorded(caption="看图", update_id=6, message_id=5, photo=[{
+                "file_id": "f", "file_unique_id": "u", "width": 1, "height": 1,
+            }]), old_import(6, "old"),
+        )
+        self.export(
+            exported(-3, "early"), service(9), exported(2, "recorded and exported"), exported(3, "edited", edited_unixtime="1600000000"),
+            exported(4, "after the edit", edited_unixtime="1600000005"), exported(5, "看图", photo="x"), exported(6, "only exported"),
+            exported(7, marked("/help")),
+        )
+        await self.copy()
+        await self.import_export()
+
+    def assert_reported(self, *lines):
+        for line in lines:
+            self.assertIn(line, [self.with_sorted_ids(line) for line in self.report])
+
+    @staticmethod
+    def with_sorted_ids(line):
+        text, colon, ids = line.rpartition(": ")
+        return text + colon + ", ".join(sorted(ids.split(", "), key=int)) if re.fullmatch(r"[-\d, ]+", ids) else line
+
+
+class DifferenceTests(VerifyTestCase):
+    async def test_everything_is_right(self):
+        await self.move()
+        self.assertTrue(await self.verify())
+        self.assert_reported(
+            "The export has 8 messages. The first one is -3, sent 2020-01-01 00:03 UTC, the last one 6, sent 2020-01-01 00:06 UTC.",
+            "6 belong into the history", "1 no message, or one that Telegram Desktop does not know", "1 a command, or without text",
+            "MongoDB has 7 documents:", "6 belong into the history", "1 imported by the old script",
+            "So the tables should have 7 messages: 4 as recorded, 3 as exported.",
+            "1 recorded messages are not in the export. They were deleted, or it is not complete: 1",
+            "The tables have 7 messages. 7 of them are exactly as they should be.",
+        )
+        self.assertEqual(self.report[-1], "Everything matches. This check was not final, so the new bot does not start yet.")
+        self.assertRegex(self.output.getvalue(), r"\n7 searches for words from the messages found \d+ messages without the index.\n")
+        self.assertNotRegex(self.output.getvalue(), "Member|Admin|edited\"|看图|only")
+
+    async def test_every_difference_is_noticed(self):
+        await self.move()
+        self.query("CREATE TABLE right_messages AS SELECT * FROM messages")
+        self.query("CREATE TABLE right_originals AS SELECT * FROM message_originals")
+        self.addCleanup(self.query, "DROP TABLE right_messages, right_originals")
+        columns = "chat_id, message_id, sender_id, sender_name, sent_at, edited_at, recorded, revision, kind, text"
+
+        change = "UPDATE messages SET {} WHERE message_id = {}".format
+        change_original = "UPDATE message_originals SET {} WHERE message_id = {}".format
+        for statement, reason in (
+            ("DELETE FROM messages WHERE message_id = 1", "1 messages are missing: 1"),
+            ("DELETE FROM messages WHERE message_id = 6", "1 messages are missing: 6"),
+            ("DELETE FROM messages WHERE message_id = -3", "1 messages from before the group became a supergroup are missing: -3"),
+            ("DELETE FROM messages", "no search could be tried"),
+            ("DELETE FROM messages", "6 messages are missing: 2, 3, 4, 5, 6, 1"),
+            (change("text = 'edited '", 3), "1 messages have another text: 3"),
+            (change("text = ''", 6), "1 messages have another text: 6"),
+            (change("sender_name = 'Other'", 2), "1 messages have another name of the sender: 2"),
+            (change("sender_id = 5", 2), "1 messages have another sender: 2"),
+            (change("kind = 'text'", 5), "1 messages have another kind: 5"),
+            (change("sent_at = sent_at + interval '1 second'", 1), "1 messages have another time: 1"),
+            (change("sent_at = sent_at + interval '1 millisecond'", 1), "1 messages have another time: 1"),
+            (change("edited_at = '-infinity'", 3), "1 messages have an older version than they should: 3"),
+            (change("recorded = false", 2), "1 messages have an older version than they should: 2"),
+            (change("revision = 1", 2), "1 messages have an older version than they should: 2"),
+            (change("edited_at = now()", 1), "1 messages have a newer version than they should: 1"),
+            (change("recorded = true", 6), "1 messages have a newer version than they should: 6"),
+            (change("revision = 9", 1), "1 messages have a newer version than they should: 1"),
+            (change("message_id = 8", 6), "1 messages should not be there: 8"),
+            (change("chat_id = -1002", 6), "1 messages should not be there: 6"),
+            (change_original("data = '{}'", 4), "1 messages have another original: 4"),
+            (change_original("data = data::jsonb", 4), "1 messages have another original: 4"),
+            (change_original("revision = 6", 4), "1 messages have another revision of the original: 4"),
+            (change_original("edited_at = now()", 4), "1 messages have another edit time of the original: 4"),
+            ("DELETE FROM message_originals WHERE message_id = 4", "1 messages have another original: 4"),
+        ):
+            with self.subTest(statement):
+                self.query("TRUNCATE messages, message_originals")
+                self.query(f"INSERT INTO messages ({columns}) SELECT {columns} FROM right_messages")
+                self.query("INSERT INTO message_originals SELECT * FROM right_originals")
+                self.query("ALTER TABLE message_originals DROP CONSTRAINT message_originals_chat_id_message_id_fkey")
+                try:
+                    self.query(statement)
+                    if "DELETE FROM messages" in statement:
+                        self.query("DELETE FROM message_originals AS o WHERE NOT EXISTS (SELECT FROM messages AS m WHERE m.message_id = o.message_id)")
+                    self.assertFalse(await self.verify())
+                    self.assertIn(f"- {reason}", self.report)
+                finally:
+                    self.query("TRUNCATE message_originals")
+                    self.query("ALTER TABLE message_originals ADD FOREIGN KEY (chat_id, message_id) REFERENCES messages ON DELETE CASCADE")
+
+    async def test_the_index(self):
+        await self.move()
+        self.query("UPDATE pg_index SET indisvalid = false WHERE indexrelid = 'messages_search'::regclass")
+        self.assertFalse(await self.verify())
+        self.assert_reported("- the index messages_search is missing or damaged")
+        self.query("DROP INDEX messages_search")
+        self.assertFalse(await self.verify())
+        self.assert_reported("- the index messages_search is missing or damaged")
+        # An index that lacks some messages.
+        self.query("CREATE INDEX messages_search ON messages USING gin (search_keys(text)) WHERE text <> 'only recorded'")
+        self.query("UPDATE pg_index SET indpred = NULL WHERE indexrelid = 'messages_search'::regclass")
+        try:
+            self.assertFalse(await self.verify())
+            self.assertRegex(self.output.getvalue(), r"- a search found \d+ messages with the index, but \d+ without it")
+        finally:
+            self.query("DROP INDEX messages_search")
+            self.query("CREATE INDEX messages_search ON messages USING gin (search_keys(text)) WITH (fastupdate = off)")
+
+    async def test_two_versions_with_the_same_rank(self):
+        """The first documents have no update id. The one that was stored later has to win."""
+        sent = [
+            {"message_id": 1, "date": 1577836860, "edit_date": 1600000000, "chat": {"id": GROUP_ID, "type": "supergroup"}, "text": text,
+             "from": {"id": 43, "is_bot": False, "first_name": name}} for text, name in (("first", "Old"), ("second", "New"))
+        ]
+        self.mongodb.insert(*[document_of(message, message) for message in sent])
+        self.export(exported(1, "exported", edited_unixtime="1600000000"))
+        await self.copy()
+        await self.import_export()
+        self.assertEqual(self.stored("text, sender_name"), [("second", "New")])
+        self.assertTrue(await self.verify())
+        self.query("UPDATE messages SET text = 'first'")
+        self.assertFalse(await self.verify())
+
+    async def test_shapes_of_the_past(self):
+        self.mongodb.insert(*[example["document"] for example in examples()])
+        self.export(exported(101, "今天天气很好"))
+        await self.copy()
+        await self.import_export()
+        self.assertTrue(await self.verify())
+        self.assert_reported(
+            "10 belong into the history", "7 imported by the old script", "2 in chats that are not configured",
+            "So the tables should have 6 messages: 5 as recorded, 1 as exported.",
+            "5 documents of old imports have no message in the export, and stay behind: -999999890, 102, 103, 103, 104",
+        )
+
+    async def test_bots_that_the_import_leaves_out(self):
+        self.mongodb.insert(recorded("hello", update_id=1, message_id=1))
+        self.export(exported(1, "hello"), exported(2, "other", from_id="user99"), exported(3, "this", from_id=f"user{BOT_ID}"))
+        await self.copy()
+        await self.import_export(bots=[99])
+        self.assertTrue(await self.verify(bots=[99]))
+        self.assertFalse(await self.verify())
+        self.assert_reported("- 1 messages are missing: 2")
+
+
+class SourceTests(VerifyTestCase):
+    """What the sources lack must not look as if everything matched."""
+
+    async def test_unreadable_documents_and_messages(self):
+        good = recorded("good", update_id=1, message_id=1)
+        self.mongodb.insert(good, good | {"json": "{"}, good | {"mid": 7})
+        self.export(exported(1, "good"), exported(2, "bad", from_id=...), "bad", exported(3, "bad", type="news"))
+        await self.copy()
+        await self.import_export()
+        self.assertFalse(await self.verify())
+        _, first, second = [document["_id"] for document in self.mongodb.documents]
+        self.assert_reported(
+            "3 cannot be read", "2 cannot be read",
+            f"Cannot be read: exported message 2, exported message without an id, exported message 3, document {first}, document {second}",
+            "- 5 documents or messages cannot be read, but 0 are accepted",
+        )
+        self.assertFalse(await self.verify(accepted=4))
+        self.assertTrue(await self.verify(accepted=5))
+
+    async def test_messages_that_the_export_leaves_out(self):
+        """The recorded version stays, and is not reported as missing in the export. Nor are old imports of other chats."""
+        self.mongodb.insert(recorded("hello", update_id=1, message_id=1), old_import(2, "old"), old_import(3, "old", chat_id=5))
+        self.export(exported(1, "hello", via_bot="@gif"), exported(2, "old", via_bot="@gif"), exported(4, "x"))
+        await self.copy()
+        await self.import_export()
+        self.assertTrue(await self.verify())
+        self.assertNotRegex(self.output.getvalue(), "not in the export|no message in the export")
+
+    async def test_history_without_recorded_messages(self):
+        self.mongodb.insert(old_import(1, "old"), recorded("other", update_id=1, chat={"id": 5, "type": "private"}))
+        self.export(exported(1, "hello"))
+        await self.copy()
+        await self.import_export()
+        self.assertFalse(await self.verify())
+        self.assert_reported(f"- MongoDB has no recorded message of the chat {GROUP_ID}")
+
+    async def test_documents_that_do_not_arrive(self):
+        await self.move()
+        with patch.object(mongodb.OldHistory, "count", return_value=8):
+            self.assertFalse(await self.verify())
+        self.assert_reported("- MongoDB has 1 more documents than it has delivered")
+
+    async def test_wrong_exports(self):
+        await self.move()
+        for messages, header, pattern in (
+            ([exported(1, "x")], {"chat_id": -1002}, "chat -1002, which is not configured"),
+            ([service(1)], {}, "no message that belongs into the history"),
+            ([exported(1, "x")], {"type": "private_group"}, "not the export of a supergroup"),
+        ):
+            write_export(self.path, messages, **header)
+            with self.subTest(pattern), self.assertRaisesRegex(Problem, pattern):
+                await self.verify()
+        self.path.unlink()
+        with self.assertRaisesRegex(Problem, "cannot be opened: No such file"):
+            await self.verify()
+
+    async def test_old_export(self):
+        self.mongodb.insert(*[recorded("hello", update_id=number, message_id=number) for number in range(1, 13)])
+        for last, matches in ((2, True), (1, False)):  # Somebody may have deleted the last ten messages.
+            self.export(exported(last, "hello"))
+            await self.copy()
+            await self.import_export()
+            self.assertTrue(await self.verify())
+            self.assertEqual(await self.verify(final=True), matches)
+        self.assert_reported("- 11 recorded messages are newer than the last exported one, so the export is old")
+
+
+class OldBotTests(VerifyTestCase):
+    """The old bot goes on recording between the copy and the check."""
+
+    async def record_later(self):
+        await self.move()
+        self.mongodb.clock = datetime.now(UTC) + timedelta(seconds=1)
+        self.mongodb.insert(recorded("new", update_id=10, message_id=10))
+        edit = recorded("edited again", update_id=11, message_id=2, kind="edited_message", edit_date=int(self.mongodb.clock.timestamp()))
+        self.mongodb.documents[1] |= {"json": edit["json"], "text": "edited again"}  # An edit replaces the document.
+
+    async def test_rehearsal(self):
+        await self.record_later()
+        self.assertTrue(await self.verify())
+        self.assert_reported("2 were recorded since the copy, and are missing or older in the tables: 2, 10")
+
+    async def test_document_of_the_second_in_which_the_copy_began(self):
+        await self.move()
+        _, copied_at = await status.read_status(self.database)
+        self.mongodb.clock = copied_at.replace(microsecond=0)
+        self.mongodb.insert(recorded("new", update_id=10, message_id=10))
+        self.assertTrue(await self.verify())
+        self.assert_reported("1 were recorded since the copy, and are missing or older in the tables: 10")
+
+    async def test_other_differences_are_still_noticed(self):
+        await self.record_later()
+        self.query("UPDATE messages SET text = 'x' WHERE message_id = 1")
+        self.assertFalse(await self.verify())
+        self.assert_reported("- 1 messages have another text: 1")
+
+    async def test_final_check(self):
+        await self.record_later()
+        self.assertFalse(await self.verify(final=True))
+        self.assert_reported("- 2 documents are newer than the beginning of the copy, so the old bot was still running", "- 1 messages are missing: 10",
+                             "- 1 messages have an older version than they should: 2")
+
+    async def test_final_check_even_if_the_copy_has_them(self):
+        self.mongodb.clock = datetime.now(UTC) + timedelta(seconds=5)
+        await self.move()
+        self.assertTrue(await self.verify())
+        self.assertFalse(await self.verify(final=True))
+
+
+class NewBotTests(VerifyTestCase):
+    """The new bot has run, then the old one again, and the move is repeated."""
+
+    async def live(self, message_id, sent, *, revision, edited_at=None, original=None, **fields):
+        document = recorded(sent, update_id=revision, message_id=message_id, kind="edited_message" if edited_at else "message",
+                            **({"edit_date": edited_at} if edited_at else {}))
+        version = {
+            "chat_id": GROUP_ID, "message_id": message_id, "sender_id": 43, "sender_name": "Member",
+            "sent_at": datetime.fromtimestamp(1577836800 + 60 * message_id, UTC), "recorded": True, "revision": revision, "kind": "text",
+            "edited_at": datetime.fromtimestamp(edited_at, UTC) if edited_at else None, "text": sent,
+            "original": original or document["json"],
+        }
+        await HistoryStore(self.database).save([Version(**version | fields)])
+
+    async def used(self):
+        await self.move()
+        await status.end_verification(self.database, matches=True)
+        await status.check_status(self.database)
+
+    async def test_what_the_new_bot_has_recorded(self):
+        await self.used()
+        await self.live(20, "new message", revision=100)
+        await self.live(1, "new edit", revision=101, edited_at=1700000000)
+        await self.live(6, "edit of an imported one", revision=102, edited_at=1700000000)
+        await self.live(21, "", revision=103, edited_at=1700000000, original=recorded(
+            "/help", update_id=103, message_id=21, kind="edited_message", edit_date=1700000000)["json"])
+        await self.live(22, "/help@other_bot x", revision=104)
+        self.assertTrue(await self.verify())
+        self.assert_reported("5 messages were recorded or edited after the new bot had started: 1, 6, 20, 21, 22")
+        self.assertTrue(await self.verify(final=True))
+        self.assertEqual(self.report[-1], "Everything matches. The new bot may start.")
+        self.assertIs(await self.status(), Status.IN_USE)
+
+    async def test_rows_that_do_not_agree_with_their_original(self):
+        await self.used()
+        for number, wrong in enumerate((
+            {"text": "x"}, {"text": ""}, {"kind": "photo"}, {"sender_name": "x"}, {"sender_id": 5}, {"sent_at": datetime.now(UTC)},
+            {"original": "{}"}, {"original": recorded("live", update_id=207, message_id=37)["json"].replace('"message_id": 37', '"message_id": 5')}, {},
+        )):
+            await self.live(30 + number, "live", revision=200 + number, **wrong)
+        self.query("UPDATE message_originals SET revision = 5 WHERE message_id = 38")
+        await self.live(40, "right", revision=300)
+        await self.live(41, "without original", revision=301)
+        self.query("DELETE FROM message_originals WHERE message_id = 41")
+        self.assertFalse(await self.verify())
+        ids = ", ".join(map(str, range(30, 39)))
+        self.assert_reported(f"- 9 messages do not agree with their original: {ids}", "- 1 messages should not be there: 41")
+
+    async def test_earlier_import(self):
+        """The first export had messages that have been deleted since, and other names."""
+        await self.used()
+        self.query("UPDATE messages SET sender_name = 'Earlier' WHERE message_id = 6")
+        await self.live(70, "sent", revision=100)  # The new bot has missed the edit, but the export has it.
+        self.mongodb.insert(recorded("recorded", update_id=50, message_id=50))
+        await self.copy()
+        self.export(exported(1, "only recorded", edited_unixtime="1650000000"), exported(60, "deleted since"), exported(-3, "early"))
+        await self.import_export()
+        self.export(exported(6, "only exported"), exported(4, "after the edit", edited_unixtime="1600000005"), exported(-3, "early"), exported(50, "recorded"),
+                    exported(70, "edited", edited_unixtime="1700000000"))
+        await self.import_export()
+        self.assertTrue(await self.verify())
+        self.assert_reported(
+            "2 messages come from an earlier import, and this export does not have them: 1, 60",
+            "1 messages have a name of the sender from an earlier import: 6",
+            "1 messages were recorded or edited after the new bot had started: 70",
+        )
+
+    async def test_versions_that_should_have_lost(self):
+        """A row and its original may agree with each other, and still not be the best version."""
+        self.mongodb.insert(recorded("second", update_id=8, message_id=4, kind="edited_message", edit_date=1600000001))
+        await self.used()
+        first, first_of_4 = self.mongodb.documents[3]["json"], self.mongodb.documents[5]["json"]
+        edit = recorded("edit", update_id=90, message_id=4, kind="edited_message", edit_date=1600000002)["json"]
+        for row_changes, original_changes, original, message_id in (
+            # The first version instead of the second one.
+            ("edited_at = '-infinity', revision = 3, text = 'sent'", "edited_at = '-infinity', revision = 3", first, 3),
+            # The right version, but with the original of the first one.
+            ("text = text", "edited_at = '-infinity', revision = 3", first, 3),
+            # The same for a message whose last edit comes from the export.
+            ("text = text", "edited_at = '-infinity', revision = 5", first_of_4, 4),
+            # An edit that the new bot has recorded, although the export has a later one.
+            ("edited_at = to_timestamp(1600000002), recorded = true, revision = 90, text = 'edit'",
+             "edited_at = to_timestamp(1600000002), revision = 90", edit, 4),
+        ):
+            with self.subTest(row_changes, original_changes=original_changes):
+                before = self.stored("message_id, m.edited_at::text, m.recorded, m.revision, m.text, o.edited_at::text, o.revision, o.data::text")
+                self.query(f"UPDATE messages SET {row_changes} WHERE message_id = {message_id}")
+                self.query(f"UPDATE message_originals SET {original_changes}, data = %s WHERE message_id = {message_id}", original)
+                self.assertFalse(await self.verify())
+                self.assertEqual([line for line in self.report if line.startswith("- ")][0].rpartition(": ")[2], str(message_id))
+                [row] = [row for row in before if row[0] == message_id]
+                self.query("UPDATE messages SET edited_at = %s, recorded = %s, revision = %s, text = %s WHERE message_id = %s", *row[1:5], message_id)
+                self.query("UPDATE message_originals SET edited_at = %s, revision = %s, data = %s WHERE message_id = %s", *row[5:], message_id)
+        self.assertTrue(await self.verify())
+
+    async def test_differences_are_still_noticed(self):
+        await self.used()
+        for column, value, message_id, reason in (
+            ("text", "'x'", 6, "have another text"), ("text", "'x'", 2, "have another text"), ("revision", "1", 2, "have an older version than they should"),
+            ("edited_at", "now()", 6, "have a newer version than they should"),
+        ):
+            with self.subTest(column, message_id=message_id):
+                [[before]] = self.query(f"SELECT {column}::text FROM messages WHERE message_id = {message_id}")
+                self.query(f"UPDATE messages SET {column} = {value} WHERE message_id = {message_id}")
+                self.assertFalse(await self.verify())
+                self.assert_reported(f"- 1 messages {reason}: {message_id}")
+                self.query(f"UPDATE messages SET {column} = '{before}' WHERE message_id = {message_id}")
+        self.query("DELETE FROM messages WHERE message_id = 3")
+        self.assertFalse(await self.verify())
+        self.assert_reported("- 1 messages are missing: 3")
+
+
+class TablesTests(VerifyTestCase):
+    async def test_one_moment_and_only_reading(self):
+        await self.move()
+        async with tables_at_one_moment(self.database) as tables:
+            before = [row async for rows in tables.rows() for row in rows]
+            self.query("DELETE FROM messages WHERE message_id = 1")
+            self.assertEqual([row async for rows in tables.rows() for row in rows], before)
+            with self.assertRaises(ReadOnlySqlTransaction):
+                await tables._connection.execute("DELETE FROM messages")
+        self.assertEqual(len(before), 7)
+
+
+class StatusTests(VerifyTestCase):
+    async def test_only_a_final_check_without_differences_lets_the_bot_start(self):
+        await self.move()
+        self.assertTrue(await self.verify())
+        self.assertIs(await self.status(), Status.UNVERIFIED)
+        self.assertTrue(await self.verify(final=True))
+        self.assertEqual(self.report[-1], "Everything matches. The new bot may start, within an hour from now.")
+        self.assertIs(await self.status(), Status.READY)
+        self.assertTrue(await self.verify())
+        self.assertIs(await self.status(), Status.READY)
+        self.query("UPDATE messages SET text = 'x' WHERE message_id = 1")
+        self.assertFalse(await self.verify())
+        self.assertIs(await self.status(), Status.UNVERIFIED)
+        self.assertFalse(await self.verify(final=True))
+        self.assertIs(await self.status(), Status.UNVERIFIED)
+
+    async def test_not_at_the_same_time_as_another_tool(self):
+        await self.move()
+        async with Database(self.uri) as other, only_tool(other):
+            with self.assertRaisesRegex(NotReady, "Another tool"):
+                await self.verify()
+
+
+class CommandTests(VerifyTestCase):
+    async def test_command(self):
+        def run(*options):
+            output, log = io.StringIO(), io.StringIO()
+            with configured(FakeTelegram(), log, database={"uri": ADDRESS}) as config, contextlib.redirect_stdout(output):
+                with self.assertRaises(SystemExit) as end:
+                    main(["verify", "--to", self.uri, "--export", str(self.path), *options, "-c", str(config)])
+            self.assertEqual(log.getvalue(), "")
+            return end.exception.code, output.getvalue()
+
+        self.mongodb.insert(recorded("hello", update_id=1, message_id=1), {"bad": 1})
+        self.export(exported(1, "hello"), exported(2, "bot", from_id="user99"), exported(3, "this", from_id=f"user{BOT_ID}"), exported(4, marked("/help")))
+        await self.copy()
+        await self.import_export(bots=[99])
+        code, output = await asyncio.to_thread(run, "--skip-sender", "99", "--unreadable", "1", "--final")
+        self.assertEqual(code, 0, output)
+        self.assertRegex(output, r"Everything matches. The new bot may start, within an hour from now.\nFinished after \d+ s\.\n$")
+        code, output = await asyncio.to_thread(run)
+        self.assertEqual(code, 1)
+        self.assertIn("- 1 messages are missing: 2\n", output)
+        self.assertIn("but 0 are accepted\n", output)

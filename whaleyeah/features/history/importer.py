@@ -15,7 +15,7 @@ import psycopg
 from ...storage.database import Database
 from ...storage.status import begin_import, only_tool
 from ...tg.commands import CommandRule
-from ...tool import Problem, Progress, id_list, say
+from ...tool import Ids, Problem, Progress, say
 from .messages import LeftOut, from_export
 from .store import HistoryStore, Outcome, Save, Version
 
@@ -42,7 +42,7 @@ async def import_history(
     """
     chat_id = await _read_chat_id(path)
     if chat_id not in chats:
-        raise Problem(f"This is an export of the chat {chat_id}, but the configuration names {id_list(list(chats))}.")
+        raise Problem(f"This is an export of the chat {chat_id}, but the configuration names {", ".join(map(str, chats))}.")
 
     store = HistoryStore(database)
     async with only_tool(database):
@@ -84,7 +84,7 @@ class Tally:
 
     outcomes: Counter[Outcome] = field(default_factory=Counter)
     left_out: Counter[Enum] = field(default_factory=Counter)
-    unreadable: list[str] = field(default_factory=list)
+    unreadable: Ids = field(default_factory=Ids)
 
     @property
     def total(self) -> int:
@@ -102,7 +102,7 @@ class Tally:
             try:
                 version = read(source)
             except Exception:
-                self.unreadable.append(name(source))
+                self.unreadable.add(name(source))
                 continue
             if isinstance(version, Version):
                 versions.append(version)
@@ -118,7 +118,7 @@ class Tally:
             self.outcomes.update(await save(versions))
         except psycopg.DataError:
             if len(versions) == 1:
-                self.unreadable.append(f"message {versions[0].message_id}")
+                self.unreadable.add(f"message {versions[0].message_id}")
                 return
             half = len(versions) // 2
             await self.save(save, versions[:half])
@@ -128,7 +128,7 @@ class Tally:
         lines = [
             *[(self.outcomes[outcome], text) for outcome, text in OUTCOMES.items()],
             *[(number, f"left out: {reason.value}") for reason, number in self.left_out.most_common()],
-            (len(self.unreadable), f"cannot be read: {id_list(self.unreadable)}"),
+            (len(self.unreadable), f"cannot be read: {self.unreadable}"),
         ]
         return "\n".join([f"{number:>12,} {text}" for number, text in lines if number])
 

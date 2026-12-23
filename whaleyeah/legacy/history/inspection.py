@@ -8,7 +8,7 @@ from collections.abc import Collection
 from typing import Any
 
 from ...tg.commands import NON_ASCII
-from ...tool import Progress, id_list, say
+from ...tool import Ids, Progress, say
 from .evidence import OLD_IMPORT, Seen, read_document, sent_message
 from .mongodb import OldHistory
 
@@ -33,7 +33,7 @@ async def inspect(source: OldHistory, *, chats: Collection[int], commands: Colle
 class _Findings:
     def __init__(self, chats: Collection[int], commands: Collection[str | NON_ASCII]) -> None:
         self._chats, self._commands = chats, commands
-        self.unreadable: list[object] = []
+        self.unreadable = Ids()
         self._recorded: Counter[int] = Counter()  # by chat
         self._imported: Counter[int] = Counter()
         self._outcomes: Counter[str] = Counter()  # of the recorded messages in the configured chats
@@ -52,7 +52,7 @@ class _Findings:
                 stored = document["text"]
                 plain = stored if stored == text else MARKER.sub("", stored)
             except Exception:
-                self.unreadable.append(document["_id"])
+                self.unreadable.add(document["_id"])
                 continue
             self._messages[document["chat"]].add(document["mid"])
             if seen is OLD_IMPORT:
@@ -87,7 +87,7 @@ class _Findings:
             *table("Defects that the copy repairs:", self._defects),
             *table("Imported by the old script, by exported chat id. A new export replaces them:", self._imported),
             *table("Of these:", self._import_defects),
-            *([f"These documents cannot be read: {id_list(self.unreadable)}"] if self.unreadable else []),
+            *([f"These documents cannot be read: {self.unreadable}"] if self.unreadable else []),
             *([
                 f"{len(bots)} other bots have written. An export does not tell that they are bots, so give import-history and "
                 f"verify the options {" ".join(f"--skip-sender {bot}" for bot in bots)}"
