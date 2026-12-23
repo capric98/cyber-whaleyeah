@@ -1,4 +1,8 @@
 -- One spelling: Unicode NFKC, case folding, and Wi-Fi = wifi, GPT-4 = GPT 4 = gpt4, B 站 = b站.
+--
+-- The table and its index keep the results of this function and the next one. A later schema file that replaces one of them also
+-- has to say ALTER TABLE messages ALTER COLUMN spelling SET EXPRESSION AS (search_text(text)), which computes all of them anew.
+-- Otherwise the search no longer finds the messages that are already stored.
 CREATE FUNCTION search_text(value text) RETURNS text
 LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
 RETURN regexp_replace(casefold(normalize(value, NFKC) COLLATE pg_unicode_fast),
