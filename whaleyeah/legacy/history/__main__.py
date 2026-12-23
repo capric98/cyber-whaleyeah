@@ -9,6 +9,7 @@ from ...app import answered_commands
 from ...config import Settings
 from ...tg.commands import NON_ASCII, CommandRule
 from ...tool import history_database, own_id, run_tool
+from .comparison import compare
 from .copying import copy
 from .inspection import inspect
 from .mongodb import OldHistory, old_history
@@ -49,17 +50,23 @@ def main(arguments: Sequence[str] | None = None) -> None:
         "--unreadable", metavar="NUMBER", type=int, default=0,
         help="accept so many documents and exported messages that cannot be read, after you have looked at them",
     )
+    comparing = commands.add_parser(
+        "compare", help="answer queries with the old and the new search",
+        description="Answer the queries in a text file with both searches, and write next to it a report of what only one of them "
+        "finds and how long they take. Both bots may run meanwhile.",
+    )
+    comparing.add_argument("queries", metavar="QUERIES", help="a file with one query per line")
     commands.add_parser(
         "pause", help="let new updates wait at Telegram while the bots are changed",
         description="Remove the webhook, so that Telegram keeps new updates for a day. The next start of a bot sets it again. "
         "Without a webhook in the configuration, this changes nothing. It needs no database.",
     )
-    for command in (inspecting, copying, verifying):
+    for command in (inspecting, copying, verifying, comparing):
         command.add_argument(
             "--from", dest="source", metavar="URI",
             help="the address of the MongoDB database (default: database.uri in the configuration)",
         )
-    for command in (copying, verifying):
+    for command in (copying, verifying, comparing):
         command.add_argument(
             "--to", metavar="URI", help="the address of the PostgreSQL database (default: database.uri in the configuration)",
         )
@@ -77,6 +84,8 @@ def main(arguments: Sequence[str] | None = None) -> None:
             run_tool(run_copy(settings, options, names), redact)
         case "verify":
             run_tool(run_verify(settings, options, names), redact)
+        case "compare":
+            run_tool(run_compare(settings, options), redact)
         case "pause":
             run_tool(pause(settings), redact)
 
@@ -99,6 +108,11 @@ async def run_verify(settings: Settings, options: argparse.Namespace, commands: 
             source, database, options.export, chats=[settings.database.group_id], commands=commands, bots=bots,
             final=options.final, accepted=options.unreadable,
         )
+
+
+async def run_compare(settings: Settings, options: argparse.Namespace) -> bool:
+    async with open_source(settings, options) as source, history_database(settings, options.to) as database:
+        return await compare(source, database, options.queries, chats=[settings.database.group_id])
 
 
 def open_source(settings: Settings, options: argparse.Namespace) -> AbstractAsyncContextManager[OldHistory]:

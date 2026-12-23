@@ -56,6 +56,10 @@ class Tables:
         cursor = await self._connection.execute(READ_FULL, [chat, list(ids)])
         return [Full(*row) for row in await cursor.fetchall()]
 
+    async def existing(self, chat: int, ids: Sequence[int]) -> list[int]:
+        cursor = await self._connection.execute("SELECT message_id FROM messages WHERE chat_id = %s AND message_id = ANY (%s)", [chat, list(ids)])
+        return [message_id for message_id, in await cursor.fetchall()]
+
     async def has_index(self) -> bool:
         return (await self._one(HAS_INDEX))[0]
 
