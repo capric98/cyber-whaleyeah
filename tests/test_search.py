@@ -122,6 +122,11 @@ class PickedResultTests(BotTestCase):
         attempts = await self.send(self.command, via_bot=BOT)
         self.assertEqual(len(attempts), 1)
 
+    async def test_reply_is_sent_even_if_the_command_cannot_be_deleted(self):
+        self.telegram.errors["deleteMessage"] = "Bad Request: message can't be deleted"
+        [quote] = await self.send(self.command, via_bot=BOT)
+        self.assertEqual(quote["reply_parameters"], {"chat_id": GROUP["id"], "message_id": 7})
+
 
 if __name__ == "__main__":
     unittest.main()
