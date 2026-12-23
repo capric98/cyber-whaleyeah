@@ -16,7 +16,7 @@ from .config import Redactor, Settings, WebhookSettings
 from .database import init_database, init_database_indexes
 from .feature import Entry, Services
 from .tg.access import Administrators
-from .tg.commands import CommandHandler, CommandRule
+from .tg.commands import NON_ASCII, CommandHandler, CommandRule
 from .tg.delivery import Delivery
 
 
@@ -52,13 +52,18 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
             redact=redact,
             paste_url=settings.paste_url,
             job_queue=application.job_queue,
-            commands=CommandRule([*entry.settings.command_names for entry in entries], application.bot.username),
+            commands=CommandRule(answered_commands(entries), application.bot.username),
             enabled=[],
         )
         for entry in entries:
             await add_feature(application, entry, services, resources)
         await resources.enter_async_context(receiving(application, settings, stop))
         await stop.wait()
+
+
+def answered_commands(entries: Sequence[Entry]) -> frozenset[str | NON_ASCII]:
+    """The names of all commands that the bot answers, also for the command line tools, which run without a bot."""
+    return frozenset([*entry.settings.command_names for entry in entries])
 
 
 def build_application(settings: Settings) -> Application:

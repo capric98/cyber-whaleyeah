@@ -15,11 +15,11 @@ from fake_features import EchoSettings, create_echo, known_feature
 from fake_server import configured
 from fake_telegram import GROUP, flood, message, shown
 from whaleyeah import app
-from whaleyeah.__main__ import main
+from whaleyeah.__main__ import main, prepare
 from whaleyeah.config import FeatureSettings
 from whaleyeah.feature import JOBS, Feature
 from whaleyeah.tg.access import Administrators
-from whaleyeah.tg.commands import Command
+from whaleyeah.tg.commands import NON_ASCII, Command
 
 
 WEBHOOK = {"webhook": "https://bot.example.com/path", "listen": "127.0.0.1:8443", "secret": "webhook-password"}
@@ -145,6 +145,21 @@ class StartAndStopTests(BotTestCase):
         with patch("sys.stderr", self.log), self.assertRaises(SystemExit) as stopped:
             main([])
         self.assertEqual(stopped.exception.code, 2)
+
+
+class CommandNameTests(BotTestCase):
+    def test_all_commands_are_known_without_a_running_bot(self):
+        plugins = {
+            "openai": {"api_key": "key", "model": "gpt"}, "gemini": {"api_key": "key", "command": "Ask"},
+            "claude": {"__module_name__": "openai_compatible", "api_key": "key", "model": "sonnet"},
+            "saucenao": {"api_key": "key"}, "echo": {},
+        }
+        with known_feature("echo"), configured(self.telegram, self.log, plugins=plugins) as path:
+            _, entries, _ = prepare(path)
+        self.assertEqual(
+            app.answered_commands(entries),
+            {"start", "help", "openai", "ask", "claude", "saucenao", "echo", NON_ASCII},
+        )
 
 
 class RunningTests(BotTestCase):
