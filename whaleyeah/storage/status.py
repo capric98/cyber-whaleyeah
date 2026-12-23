@@ -1,0 +1,170 @@
+"""Whether the bot may start with the history in PostgreSQL.
+
+The history moves there from MongoDB, with tools that can be tried out before, stop halfway, or find a mistake. A status
+keeps the bot from starting with a history that is not complete:
+
+    none        nobody has copied anything; the bot starts as a new installation
+    unverified  a copy has begun; the bot does not start
+    ready       everything has been compared and matches; the bot starts, but only within an hour
+    in use      the bot has started; it always may from now on, and no tool deletes what it has recorded
+
+The bot checks the status before it contacts Telegram, and a tool changes it before it changes anything else. Both hold
+the lock of the database meanwhile, so the bot cannot start just before a copy empties the tables.
+"""
+
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from datetime import datetime
+from enum import Enum
+import logging
+import math
+
+from psycopg import AsyncConnection
+
+from .database import DEFAULT_LIMIT, Database
+
+
+logger = logging.getLogger(__name__)
+
+TOOL_LOCK_KEY = 7_236_514_909  # any number except LOCK_KEY of the database
+
+
+class Status(Enum):
+    NONE = None
+    UNVERIFIED = "unverified"
+    READY = "ready"
+    IN_USE = "in use"
+
+
+class NotReady(Exception):
+    """The message tells the owner what to do."""
+
+
+def names_mongodb(address: str) -> bool:
+    return address.startswith(("mongodb://", "mongodb+srv://"))
+
+
+def check_address(address: str) -> None:
+    """Refuse to start the bot with the address of the old database."""
+    if names_mongodb(address):
+        raise NotReady(
+            "database.uri in the configuration still names MongoDB, which this version does not use any more. Move the "
+            'history to PostgreSQL first: "python -m whaleyeah.legacy.history --help" tells how. Then set database.uri to '
+            "the address of PostgreSQL."
+        )
+
+
+async def check_status(database: Database) -> None:
+    """Let the bot start, and remember that it has started. Otherwise raise NotReady."""
+    async with _locked(database) as connection:
+        status, is_recent = await _read(connection)
+        if status is Status.UNVERIFIED:
+            raise NotReady(
+                "The history in PostgreSQL has not been verified since the last copy or import, so messages may be missing. "
+                'Finish the move with "python -m whaleyeah.legacy.history verify --final", and start the bot within an hour '
+                "after that has succeeded. To go on with MongoDB instead, start the old version with its old configuration."
+            )
+        if status is Status.READY and not is_recent:
+            raise NotReady(
+                "The history was verified more than an hour ago. If the old bot has run since, its messages are missing here. "
+                "Stop it, export the chat again, repeat the copy, the import and the verification, and start this version "
+                "within an hour after that."
+            )
+        if status is Status.NONE and await _is_empty(connection):
+            logger.warning("The history is empty. Older messages can be added with: python -m whaleyeah import-history")
+        if status is not Status.IN_USE:
+            await _write(connection, Status.IN_USE)
+
+
+@asynccontextmanager
+async def only_tool(database: Database) -> AsyncGenerator[None]:
+    """Keep other tools out while the block runs, however long that takes, but not the bot."""
+    async with database.connection(limit=math.inf) as connection:
+        cursor = await connection.execute("SELECT pg_try_advisory_xact_lock(%s)", [TOOL_LOCK_KEY])
+        if await cursor.fetchone() != (True,):
+            raise NotReady("Another tool is working with the history. Wait until it has finished.")
+        yield
+
+
+async def begin_copy(database: Database) -> bool:
+    """Withdraw the permission to start and empty the tables, unless the bot has used them. Return whether they are empty."""
+    async with _locked(database) as connection:
+        status, _ = await _read(connection)
+        if status is not Status.IN_USE:
+            await _write(connection, Status.UNVERIFIED)
+            await connection.execute("TRUNCATE messages, message_originals")
+        await connection.execute(SET_START_OF_COPY)
+        return status is not Status.IN_USE
+
+
+async def begin_import(database: Database) -> None:
+    """What was verified before an import says nothing about the history after it."""
+    async with _locked(database) as connection:
+        status, _ = await _read(connection)
+        if status is Status.READY:
+            await _write(connection, Status.UNVERIFIED)
+
+
+async def end_verification(database: Database, *, matches: bool) -> None:
+    """Let the bot start if the history matches its sources. If it does not, withdraw an earlier permission."""
+    async with _locked(database) as connection:
+        status, _ = await _read(connection)
+        if status is not Status.IN_USE and matches:
+            await _write(connection, Status.READY)
+        elif status is Status.READY:
+            await _write(connection, Status.UNVERIFIED)
+
+
+async def read_status(database: Database) -> tuple[Status, datetime | None]:
+    """Return the status, and when the last copy began."""
+    async with _locked(database) as connection:
+        status, _ = await _read(connection)
+        row = await (await connection.execute(GET_START_OF_COPY)).fetchone()
+        return status, row[0] if row else None
+
+
+@asynccontextmanager
+async def _locked(database: Database) -> AsyncGenerator[AsyncConnection]:
+    """One transaction under the lock."""
+    async with database.lock() as connection, asyncio.timeout(DEFAULT_LIMIT), connection.transaction():
+        yield connection
+
+
+async def _read(connection: AsyncConnection) -> tuple[Status, bool]:
+    """Return the status, and whether it was set less than an hour ago, by the clock of the database."""
+    row = await (await connection.execute(GET_STATUS)).fetchone()
+    return (Status(row[0]), row[1]) if row else (Status.NONE, False)
+
+
+async def _write(connection: AsyncConnection, status: Status) -> None:
+    await connection.execute(SET_STATUS, [status.value])
+
+
+async def _is_empty(connection: AsyncConnection) -> bool:
+    return await (await connection.execute("SELECT FROM messages LIMIT 1")).fetchone() is None
+
+
+GET_STATUS = """
+SELECT value->>'name', now() - (value->>'since')::timestamptz < interval '1 hour'
+FROM feature_state
+WHERE feature = 'history' AND key = 'status'
+"""
+
+SET_STATUS = """
+INSERT INTO feature_state (feature, key, value)
+VALUES ('history', 'status', jsonb_build_object('name', %s::text, 'since', now()))
+ON CONFLICT (feature, key) DO UPDATE SET value = excluded.value
+"""
+
+GET_START_OF_COPY = """
+SELECT (value->>'since')::timestamptz
+FROM feature_state
+WHERE feature = 'history' AND key = 'last copy'
+"""
+
+SET_START_OF_COPY = """
+INSERT INTO feature_state (feature, key, value)
+VALUES ('history', 'last copy', jsonb_build_object('since', now()))
+ON CONFLICT (feature, key) DO UPDATE SET value = excluded.value
+"""
