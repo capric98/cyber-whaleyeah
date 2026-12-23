@@ -100,6 +100,16 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(len(second_search(words(f"{some} b"))), 8)  # a single character does not count
         self.assertEqual(second_search(words(f"{some} 降级")), [])
 
+    def test_repeated_parts_count_once(self):
+        for query, repeated in (
+            ("docker 日志", "docker 日志 docker 日志 Docker"), ("？ 猫", "？ ？ 猫 猫"), ("数据库迁移", "数据库迁移 数据库迁移"),
+        ):
+            self.assertEqual(first_search(words(repeated)), first_search(words(query)))
+            self.assertEqual(second_search(words(repeated)), second_search(words(query)))
+        # One character that stands for a sentence, as often as a query can hold it
+        self.assertLess(len(first_search(words("ﷺ" * 250)).patterns), 20)
+        self.assertEqual(find_nearest("docker docker 日志", {1: "日志", 2: "docker"}), [2, 1])
+
     def test_each_list_of_keys_is_needed(self):
         [condition] = second_search(["postgers"])
         lists = [set(keys) for keys in condition.keys]

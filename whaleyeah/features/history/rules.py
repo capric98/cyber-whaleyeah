@@ -84,6 +84,7 @@ def second_search(words: Iterable[str]) -> list[NearCondition]:
 # ---- What a query asks for
 
 def divide_query(words: Iterable[str]) -> list[Condition]:
+    """The conditions, each of them once, no matter how often the query repeats it."""
     conditions = []
     for word in words:
         pieces = divide_word(word)
@@ -94,7 +95,7 @@ def divide_query(words: Iterable[str]) -> list[Condition]:
                 conditions += divide_chinese(piece)
             else:
                 conditions.append(Condition(kind, piece, bounded(piece), (keys_of(piece),)))
-    return conditions
+    return list(dict.fromkeys(conditions))
 
 
 def divide_word(word: str) -> list[tuple[Kind, str]]:
