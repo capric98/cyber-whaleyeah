@@ -66,11 +66,16 @@ async def verify(
         if failures:
             await withdraw_permission(database)
             say("\n- ".join(["NOT EVERYTHING IS RIGHT:", *failures]))
-        elif not final:
-            say("Everything matches. This check was not final, so the new bot does not start yet.")
         else:
-            await permit_start(database, tool)
-            say("Everything matches. The new bot may start" + ("." if status is Status.IN_USE else ", within an hour from now."))
+            if final:
+                await permit_start(database, tool)
+            if status is Status.IN_USE:  # Then it may always start.
+                consequence = "The new bot may start."
+            elif final:
+                consequence = "The new bot may start, within an hour from now."
+            else:
+                consequence = "This check was not final, so it does not let the new bot start."
+            say(f"Everything matches. {consequence}")
         return not failures
 
 

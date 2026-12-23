@@ -63,7 +63,7 @@ class DifferenceTests(VerifyTestCase):
             "1 recorded messages are in no export. They were deleted, or it is not complete: 1",
             "The tables have 7 messages. 7 of them are exactly as they should be.",
         )
-        self.assertEqual(self.report[-1], "Everything matches. This check was not final, so the new bot does not start yet.")
+        self.assertEqual(self.report[-1], "Everything matches. This check was not final, so it does not let the new bot start.")
         self.assertRegex(self.output.getvalue(), r"\n7 searches for words from the messages found \d+ messages without the index.\n")
         self.assertNotRegex(self.output.getvalue(), "Member|Admin|edited\"|看图|only")
 
@@ -525,6 +525,7 @@ class NewBotTests(VerifyTestCase):
         await self.live(22, "/help@other_bot x", revision=104)
         self.assertTrue(await self.verify())
         self.assert_reported("5 messages were recorded or edited after the new bot had started: 1, 6, 20, 21, 22")
+        self.assertEqual(self.report[-1], "Everything matches. The new bot may start.")
         self.assertTrue(await self.verify(final=True))
         self.assertEqual(self.report[-1], "Everything matches. The new bot may start.")
         self.assertIs(await self.status(), Status.IN_USE)
