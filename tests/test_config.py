@@ -278,6 +278,14 @@ class RedactorTests(ConfigTestCase):
         self.assertEqual(redact("me word https://example.com Authorization"), "me **** https://example.com Authorization")
         self.assertEqual(redact("sk-1 sk-1-long"), "**** *********")  # not "****-long"
 
+    def test_secret_in_an_address(self):
+        redact = Redactor(self.load()[0], [SecretSettings(api_key="a/b+c= d")])
+        for address in [
+            "https://x.y/?key=a%2Fb%2Bc%3D+d", "https://x.y/?key=a%2Fb%2Bc%3D%20d", "https://x.y/a/b%2Bc%3D%20d",
+        ]:
+            with self.subTest(address):
+                self.assertRegex(redact(f"no answer from {address} yet"), r"^no answer from https://x\.y/(\?key=)?\*+ yet$")
+
     def test_text_of_an_exception(self):
         self.assertEqual(Redactor(self.load()[0])(ValueError("fake-secret 7")), "*********** 7")
 

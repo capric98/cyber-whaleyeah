@@ -6,7 +6,7 @@ import re
 from collections.abc import Iterable, Iterator
 from os import PathLike
 from typing import Annotated, Any, NamedTuple
-from urllib.parse import unquote, unquote_plus, urlsplit
+from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
 from humanfriendly import InvalidSize, parse_size
 from pydantic import (
@@ -225,8 +225,10 @@ class Redactor:
         ]
         if isinstance(settings, WebhookSettings):
             secrets.append(settings.secret.get_secret_value())
+        # Addresses contain a secret in one of the quoted forms.
+        forms = {form for text in secrets for form in [text, quote(text), quote(text, safe=""), quote_plus(text)]}
         # One secret may be a part of another, whose rest would stay.
-        self._secrets = sorted(secrets, key=len, reverse=True)
+        self._secrets = sorted(forms, key=len, reverse=True)
 
     def __call__(self, text: object) -> str:
         """Return the text, or that of an exception, without secrets."""
