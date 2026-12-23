@@ -166,7 +166,10 @@ class RandomHistoryTests(MoveTestCase):
                     for sent in some:
                         model.record(sent)
                 case "both":
-                    await asyncio.gather(copy(), self.record(seen[::2]), self.record(seen[1::2]))
+                    # If one of them fails, the others end too. Their transactions would keep the next history waiting.
+                    async with asyncio.TaskGroup() as tasks:
+                        for work in (copy(), self.record(seen[::2]), self.record(seen[1::2])):
+                            tasks.create_task(work)
                     for sent in seen:
                         model.record(sent)
                     seen = []
