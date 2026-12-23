@@ -213,7 +213,7 @@ class _Sources:
 
 async def _compare(tables: Tables, expectation: Expectation, used: UsedTables | None, *, final: bool) -> list[str]:
     """Compare every row with what is wanted, and return what is wrong."""
-    _say_expectation(expectation)
+    await asyncio.to_thread(_say_expectation, expectation)
     wrong: defaultdict[str, Ids] = defaultdict(Ids)
     since_the_copy, number, matching, progress = Ids(), 0, 0, Progress("rows")
     async for rows in tables.rows():

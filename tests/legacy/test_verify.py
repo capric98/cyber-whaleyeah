@@ -5,6 +5,7 @@ import contextlib
 import json
 from datetime import UTC, datetime, timedelta
 import io
+import threading
 from unittest.mock import patch
 
 from psycopg.errors import ReadOnlySqlTransaction
@@ -17,7 +18,7 @@ from legacy.fake_mongodb import ADDRESS, document_of, examples, old_import, reco
 from legacy.move import MoveTestCase, with_sorted_ids
 from test_history_messages import marked
 from whaleyeah.features.history.store import HistoryStore, Version
-from whaleyeah.legacy.history import mongodb
+from whaleyeah.legacy.history import mongodb, verification
 from whaleyeah.legacy.history.__main__ import main
 from whaleyeah.legacy.history.tables import tables_at_one_moment
 from whaleyeah.storage import status
@@ -615,6 +616,14 @@ class TablesTests(VerifyTestCase):
         async with tables_at_one_moment(self.database) as tables:
             self.assertEqual(await tables._one("SHOW statement_timeout"), ("10min",))
         self.assertEqual(self.mongodb.real_client.options.pool_options.socket_timeout, 600)
+
+    async def test_expectation_is_counted_in_a_thread(self):
+        await self.move()
+        threads = []
+        with patch.object(verification, "_say_expectation", lambda _: threads.append(threading.current_thread())):
+            self.assertTrue(await self.verify())
+        self.assertNotIn(threading.main_thread(), threads)
+        self.assertEqual(len(threads), 1)
 
     async def test_revisions_of_imported_messages(self):
         """They are relative to the last import of the same chat."""
