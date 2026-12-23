@@ -1,0 +1,75 @@
+"""/saucenao: finds the source of a picture."""
+
+import logging
+from collections.abc import Iterable
+from html import escape
+from pathlib import PurePosixPath
+
+from pydantic import SecretStr
+from telegram import Document, LinkPreviewOptions, Message, PhotoSize
+from telegram.constants import ParseMode
+
+from ...config import CommandName, FeatureSettings
+from ...feature import Feature, Services
+from ...tg.commands import Call, Command
+from .client import Match, find_matches
+
+
+logger = logging.getLogger(__name__)
+
+_SHOWN_MATCHES = 3
+
+
+class Settings(FeatureSettings):
+    command: CommandName = "saucenao"
+    api_key: SecretStr
+
+
+async def create(settings: Settings, services: Services) -> Feature:
+    async def find_source(call: Call) -> None:
+        message = call.message.reply_to_message or call.message
+        if (picture := _picture(message)) is None:
+            await services.delivery.reply_text(call.message, "没有发现图片文件哦🤨")
+            return
+        if message is not call.message:
+            await services.delivery.delete(call.message)
+
+        try:
+            matches = await search(picture)
+        except Exception as error:
+            logger.warning(f"could not search for a picture: {type(error).__name__}: {error}")
+            await services.delivery.reply_text(message, "服务器返回错误，请稍后再试")
+            return
+        if matches:
+            await services.delivery.reply_text(
+                message, _as_html(matches[:_SHOWN_MATCHES]), parse_mode=ParseMode.HTML,
+                link_preview_options=LinkPreviewOptions(is_disabled=True),
+            )
+        else:
+            await services.delivery.reply_text(message, "没有找到相似的图片哦😢")
+
+    async def search(picture: PhotoSize | Document) -> list[Match]:
+        file = await picture.get_file()
+        # Send the picture itself, because its address contains the token of the bot. The name that the user gave it stays
+        # private; only the suffix matters, which tells the type.
+        name = f"image{PurePosixPath(file.file_path).suffix}"
+        content = bytes(await file.download_as_bytearray())
+        return await find_matches(services.http, settings.api_key.get_secret_value(), name, content)
+
+    return Feature(commands=(Command(settings.command, find_source),))
+
+
+def _picture(message: Message) -> PhotoSize | Document | None:
+    # Telegram offers a photo in several sizes.
+    return max(message.photo, key=lambda size: size.width, default=None) or message.document
+
+
+def _as_html(matches: Iterable[Match]) -> str:
+    lines = []
+    for number, match in enumerate(matches, start=1):
+        source = escape(match.database)
+        if match.address:
+            source = f'<a href="{escape(match.address)}">{source}</a>'
+        author = f"{escape(match.author)}: " if match.author else ""
+        lines.append(f"{number}. {author}{source}")
+    return "\n".join(lines)

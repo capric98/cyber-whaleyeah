@@ -1,16 +1,11 @@
-"""Check what /saucenao sends to saucenao.com."""
+"""Check what /saucenao sends to saucenao.com, and what it answers."""
 
-from datetime import UTC, datetime
-from functools import partial
 import unittest
-from unittest.mock import patch
 
 import httpx
-from telegram import Chat, Document, Message, PhotoSize, Update, User
 
 from fake_bot import BotTestCase
-from fake_telegram import FakeTelegram, message, shown
-from whaleyeah.plugins.saucenao import saucenao
+from fake_telegram import message, shown
 
 
 FOUND = {
@@ -26,71 +21,20 @@ FOUND = {
 }
 
 
-class SauceNaoTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.telegram = FakeTelegram()
-        self.bot = await self.telegram.make_bot()
-        self.requests = []
-
-        def serve(request):
-            self.requests.append(request)
-            return httpx.Response(200, json=FOUND)
-
-        for patcher in [
-            patch("httpx.AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(serve))),
-            patch.object(saucenao, "sauce", None),
-        ]:
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-    async def search(self, **attachment):
-        chat = Chat(-1001145141919, Chat.SUPERGROUP)
-        user = User(42, "User", False)
-        now = datetime.now(UTC)
-        picture = Message(1, now, chat, from_user=user, **attachment)
-        update = Update(1, Message(2, now, chat, from_user=user, text="/saucenao", reply_to_message=picture))
-        for message in [update.message, picture, *picture.photo, picture.document]:
-            if message:
-                message.set_bot(self.bot)
-        await saucenao.get_handler({"api_key": "sauce-key"}, None).callback(update, None)
-        self.assertEqual(len(self.requests), 1)
-        return self.requests[0]
-
-    async def test_picture_is_uploaded_without_the_bot_token_or_the_file_name(self):
-        content = b"\x89PNG picture"
-        for path, attachment, name, content_type in [
-            ("photos/file_1.jpg", {"photo": [PhotoSize("photos/file_1.jpg", "1", 10, 10)]}, b"image.jpg", b"image/jpeg"),
-            (
-                "documents/file_2.png",
-                {"document": Document("documents/file_2.png", "2", file_name="my-holiday.png")},
-                b"image.png", b"image/png",
-            ),
-        ]:
-            with self.subTest(path=path):
-                self.requests.clear()
-                self.telegram.calls.clear()
-                self.telegram.files[path] = content
-                request = await self.search(**attachment)
-
-                self.assertEqual(request.url.host, "saucenao.com")
-                self.assertEqual(request.url.params["api_key"], "sauce-key")
-                self.assertIn(content, request.content)
-                self.assertIn(b'name="file"; filename="%s"\r\nContent-Type: %s\r\n' % (name, content_type), request.content)
-                sent = f"{request.url} {request.headers}".encode() + request.content
-                for private in [b"fake-secret", b"api.telegram.org", b"holiday"]:
-                    self.assertNotIn(private, sent)
-
-                [reply] = self.telegram.sent("sendMessage")
-                self.assertIn("https://example.com/art", reply["text"])
-
-
 def photo(*sizes):
     return {"photo": [
         {"file_id": f"photos/{width}.jpg", "file_unique_id": str(width), "width": width, "height": 90} for width in sizes
     ]}
 
 
-class SauceNaoAnswerTests(BotTestCase):
+DOCUMENT = {"document": {"file_id": "documents/1.png", "file_unique_id": "1", "file_name": "my-holiday.png"}}
+
+
+def match(similarity, name, **data):
+    return {"header": {"similarity": similarity, "thumbnail": "", "index_id": 5, "index_name": name}, "data": data}
+
+
+class SauceNaoTests(BotTestCase):
     async def asyncSetUp(self):
         self.requests = []
         self.answer = httpx.Response(200, json=FOUND)
@@ -104,22 +48,47 @@ class SauceNaoAnswerTests(BotTestCase):
         return self.answer
 
     async def test_picture_may_come_with_the_command(self):
-        document = {"file_id": "documents/1.png", "file_unique_id": "1", "file_name": "picture.png"}
-        for picture, file in [(photo(90, 1280, 320), b"photos/1280.jpg"), ({"document": document}, b"documents/1.png")]:
+        for picture, file in [(photo(90, 1280, 320), b"photos/1280.jpg"), (DOCUMENT, b"documents/1.png")]:
             with self.subTest(file=file):
                 self.requests.clear()
                 [answer] = await self.send(caption="/saucenao", message_id=7, **picture)
-                self.assertEqual(shown(answer), "1. Painter: [Pixiv](https://example.com/art)\n")
+                self.assertEqual(shown(answer), "1. Painter: [Pixiv](https://example.com/art)")
                 self.assertEqual(answer["reply_parameters"]["message_id"], 7)
                 self.assertEqual(self.telegram.sent("deleteMessage"), [])
                 [request] = self.requests
                 self.assertIn(b"content of " + file, request.content)
 
     async def test_picture_may_be_the_message_replied_to(self):
-        [answer] = await self.send("/saucenao", message_id=8, reply_to_message=message(message_id=7, **photo(90)))
-        self.assertEqual(shown(answer), "1. Painter: [Pixiv](https://example.com/art)\n")
+        for picture, file in [(photo(90, 1280, 320), b"photos/1280.jpg"), (DOCUMENT, b"documents/1.png")]:
+            with self.subTest(file=file):
+                self.requests.clear()
+                [answer] = await self.send("/saucenao", message_id=8, reply_to_message=message(message_id=7, **picture))
+                self.assertEqual(shown(answer), "1. Painter: [Pixiv](https://example.com/art)")
+                self.assertEqual(answer["reply_parameters"]["message_id"], 7)
+                self.assertEqual([deleted["message_id"] for deleted in self.telegram.sent("deleteMessage")], [8])
+                [request] = self.requests
+                self.assertIn(b"content of " + file, request.content)
+
+    async def test_picture_is_uploaded_without_the_bot_token_or_the_file_name(self):
+        for picture, name, content_type in [
+            (photo(90), b"image.jpg", b"image/jpeg"), (DOCUMENT, b"image.png", b"image/png"),
+        ]:
+            with self.subTest(name=name):
+                self.requests.clear()
+                await self.send("/saucenao", reply_to_message=message(**picture))
+                [request] = self.requests
+                self.assertEqual(request.url.host, "saucenao.com")
+                self.assertIn(b'name="file"; filename="%s"\r\nContent-Type: %s\r\n' % (name, content_type), request.content)
+                sent = f"{request.url} {request.headers}".encode() + request.content
+                for private in [b"fake-secret", b"api.telegram.org", b"holiday"]:
+                    self.assertNotIn(private, sent)
+
+    async def test_command_that_cannot_be_deleted_is_answered_all_the_same(self):
+        self.telegram.errors["deleteMessage"] = "Bad Request: message can't be deleted"
+        [answer] = await self.send("/saucenao", reply_to_message=message(message_id=7, **photo(90)))
+        self.assertEqual(shown(answer), "1. Painter: [Pixiv](https://example.com/art)")
         self.assertEqual(answer["reply_parameters"]["message_id"], 7)
-        self.assertEqual([deleted["message_id"] for deleted in self.telegram.sent("deleteMessage")], [8])
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*Message can't be deleted")
 
     async def test_all_databases_are_asked_for_json(self):
         await self.send(caption="/saucenao", **photo(90))
@@ -129,11 +98,9 @@ class SauceNaoAnswerTests(BotTestCase):
             "api_key": "sauce-key", "db": "999", "output_type": "2", "numres": "6",
             "testmode": "0", "hide": "0", "frame": "1", "bgcolor": "none",
         })
+        self.assertEqual(set(request.extensions["timeout"].values()), {5})
 
     async def test_answer_lists_the_three_best_matches(self):
-        def match(similarity, name, **data):
-            return {"header": {"similarity": similarity, "thumbnail": "", "index_id": 5, "index_name": name}, "data": data}
-
         self.answer = httpx.Response(200, json={"header": FOUND["header"], "results": [
             match("60.5", "Third", creator=["A_b", "C"], ext_urls=["https://example.com/3"]),
             match("9.5", "Fourth", author_name="D"),
@@ -147,6 +114,26 @@ class SauceNaoAnswerTests(BotTestCase):
             "3. A_b: [Third](https://example.com/3)",
         ])
         self.assertEqual(answer["link_preview_options"], {"is_disabled": True})
+
+    async def test_what_the_website_does_not_know_is_left_out(self):
+        for data, line in [
+            ({}, "1. Pixiv"),
+            ({"title": "Art", "author_name": None, "ext_urls": []}, "1. Pixiv"),
+            ({"creator": [], "ext_urls": ["https://example.com/art"]}, "1. [Pixiv](https://example.com/art)"),
+            ({"author_name": "", "member_name": "Painter"}, "1. Painter: Pixiv"),
+            ({"company": "Studio", "getchu_id": "7"}, "1. Studio: [Pixiv](http://www.getchu.com/soft.phtml?id=7)"),
+        ]:
+            with self.subTest(data=data):
+                self.answer = httpx.Response(200, json={"header": FOUND["header"], "results": [match("90", "Pixiv", **data)]})
+                [answer] = await self.send(caption="/saucenao", **photo(90))
+                self.assertEqual(shown(answer), line)
+
+    async def test_names_and_addresses_cannot_change_the_formatting(self):
+        self.answer = httpx.Response(200, json={"header": FOUND["header"], "results": [
+            match("90", "<b>Pixiv</b> & Co", author="</a>", ext_urls=['https://example.com/">?a=1&b=2']),
+        ]})
+        [answer] = await self.send(caption="/saucenao", **photo(90))
+        self.assertEqual(shown(answer), '1. </a>: [<b>Pixiv</b> & Co](https://example.com/">?a=1&b=2)')
 
     async def test_nothing_found(self):
         for results in [[], None]:
@@ -169,6 +156,7 @@ class SauceNaoAnswerTests(BotTestCase):
 
         for answer, reason in [
             (refuse(user_id="0"), "Invalid API key"),
+            (refuse(user_id="-1"), "user_id < 0"),
             (refuse(short_remaining=-1), "30 seconds limit reached"),
             (refuse(long_remaining=-1), "24 hours limit reached"),
             (refuse(status=1), "status > 0"),
@@ -182,9 +170,21 @@ class SauceNaoAnswerTests(BotTestCase):
             with self.subTest(reason, status=answer.status_code):
                 logged_before = len(self.log.getvalue())
                 self.answer = answer
-                [reply] = await self.send(caption="/saucenao", **photo(90))
+                picture = message(message_id=7, **photo(90))
+                [reply] = await self.send("/saucenao", message_id=8, reply_to_message=picture)
                 self.assertEqual(reply["text"], "服务器返回错误，请稍后再试")
+                self.assertEqual(reply["reply_parameters"]["message_id"], 7)  # The command is already deleted.
                 self.assertRegex(self.log.getvalue()[logged_before:], rf"\[WARNING\].*{reason}")
+
+    async def test_unreachable_website_is_reported_and_logged_without_the_key(self):
+        def fail(request):
+            raise httpx.ConnectError(f"no route to {request.url}")
+
+        self.websites["saucenao.com"] = fail
+        [reply] = await self.send(caption="/saucenao", **photo(90))
+        self.assertEqual(reply["text"], "服务器返回错误，请稍后再试")
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*ConnectError: no route to https://saucenao\.com/")
+        self.assertNotIn("sauce-key", self.log.getvalue())
 
 
 if __name__ == "__main__":

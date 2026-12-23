@@ -1,5 +1,6 @@
 """Check that the bot does not start with a webhook that accepts forged updates."""
 
+from importlib import import_module
 import json
 import logging
 from pathlib import Path
@@ -23,7 +24,7 @@ class WebhookSecretTests(unittest.TestCase):
     def assert_refused(self, **settings):
         run, database = Mock(), Mock()
         with (
-            patch("whaleyeah.app.import_module") as load_plugin,
+            patch("whaleyeah.feature.import_module") as load_plugin,
             self.assertRaises(SystemExit) as stopped,
         ):
             start_server(run, init_database=database, plugins=PLUGINS, **settings)
@@ -47,13 +48,13 @@ class WebhookSecretTests(unittest.TestCase):
         for secret in ["0123456789abcdef" * 4, "A-z_9", "x", "x" * 256]:
             with self.subTest(secret=secret):
                 run, database = Mock(), Mock()
-                with patch("whaleyeah.app.import_module") as load_plugin:
+                with patch("whaleyeah.feature.import_module", wraps=import_module) as load_plugin:
                     start_server(run, init_database=database, plugins=PLUGINS, **WEBHOOK, secret=secret)
                 self.assertEqual(run.call_args.kwargs["secret_token"], secret)
                 self.assertEqual(run.call_args.kwargs["webhook_url"], WEBHOOK["webhook"])
                 # So that the checks in assert_refused() can fail.
                 database.assert_called_once()
-                load_plugin.assert_called_once()
+                load_plugin.assert_any_call(".features.saucenao", "whaleyeah")
 
     def test_log_hides_the_secret_of_a_webhook_only(self):
         async def run(application, **kwargs):

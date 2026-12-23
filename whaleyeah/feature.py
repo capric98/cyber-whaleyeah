@@ -45,7 +45,7 @@ PLUGINS: dict[str, str | None] = {
     "inlineexample": "debug.inlineexample",
     "openai": None,
     "openai_compatible": None,
-    "saucenao": None,
+    "saucenao": "saucenao",
 }
 # The module for an entry of "jobs" with this name.
 JOBS: dict[str, str | None] = {
