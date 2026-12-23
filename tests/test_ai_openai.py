@@ -1,6 +1,7 @@
 """Check what is special about OpenAI and the services that imitate it."""
 
 import base64
+import itertools
 import unittest
 from unittest.mock import patch
 
@@ -181,10 +182,10 @@ class AnswerTests(OpenAITestCase):
 
     async def test_stream_may_end_without_a_final_event(self):
         await self.start()
-        for name in ["chat", "responses"]:
-            with self.subTest(name):
+        for name, done in itertools.product(["chat", "responses"], [True, False]):
+            with self.subTest(name, done=done):
                 service = self.services[name]
-                service.replies = [service.stream(service.events(Reply())[1])]
+                service.replies = [service.stream(service.events(Reply())[1], done=done)]
                 self.assertEqual(await self.ask(f"/{name} hi"), ["Hello world"])
                 await self.ask(f"/{name} more", reply_to_message=self.delivered[-1])
                 self.assertEqual(service.turns(), [("user", "hi"), ("assistant", "Hello world"), ("user", "more")])

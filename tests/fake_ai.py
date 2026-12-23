@@ -71,7 +71,7 @@ class Service:
                 return httpx2.Response(200, json=self.whole(reply))
         return httpx2.Response(reply.status, json={"error": {"message": reply.error, "code": reply.status}})
 
-    def stream(self, beginning=(), parts=(), end=(), *, pause=soon) -> httpx2.Response:
+    def stream(self, beginning=(), parts=(), end=(), *, pause=soon, done=True) -> httpx2.Response:
         """Answer with these events, pausing after each part, and count the stream as open until the bot closes it."""
         service = self
         service.open_streams += 1
@@ -84,7 +84,8 @@ class Service:
                 await pause()
             for event in end:
                 yield service.encode(event)
-            yield b"data: [DONE]\n\n"
+            if done:
+                yield b"data: [DONE]\n\n"
 
         class Body(httpx2.AsyncByteStream):
             def __init__(self):
