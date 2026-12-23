@@ -5,6 +5,8 @@ and tasks that nobody waits for.
 """
 
 import asyncio
+import base64
+from functools import partial
 import gc
 import itertools
 import json
@@ -18,8 +20,8 @@ from telegram import Update
 from telegram.ext import TypeHandler
 
 from fake_bot import BotTestCase
-from fake_telegram import GROUP, PRIVATE_CHAT, shown
-from fake_updates import UPDATES
+from fake_telegram import GROUP, PRIVATE_CHAT, message, shown
+from fake_updates import ANSWER_ID, UPDATES
 from whaleyeah.feature import JOBS, PLUGINS
 from whaleyeah.tg import drafts
 
@@ -46,8 +48,15 @@ def events(*events):
     return httpx2.Response(200, headers={"Content-Type": "text/event-stream"}, content=content + "data: [DONE]\n\n")
 
 
+def failure():
+    return httpx2.Response(400, json={"error": {"code": 400, "message": "This does not work", "status": "INVALID_ARGUMENT"}})
+
+
 def answer_of_openai(request):
-    text = "Hello" * (9999 if "long" in request.content.decode() else 1)
+    prompt = request.content.decode()
+    if "fail" in prompt:
+        return failure()
+    text = "Hello" * (9999 if "long" in prompt else 1)
     if request.url.path.endswith("/responses"):
         return events({
             "type": "response.output_text.delta", "delta": text, "item_id": "1", "output_index": 0, "content_index": 0,
@@ -58,10 +67,16 @@ def answer_of_openai(request):
 
 
 def answer_of_gemini(request):
-    text = "Hello" * (9999 if "long" in request.content.decode() else 1)
+    prompt = request.content.decode()
+    if "fail" in prompt:
+        return failure()
+    picture = {"type": "image", "mime_type": "image/png", "data": base64.b64encode(b"picture").decode()}
     return events(
         {"event_type": "step.start", "index": 0, "step": {"type": "model_output"}},
-        {"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": text}},
+        {"event_type": "step.delta", "index": 0, "delta": {
+            "type": "text", "text": "Hello" * (9999 if "long" in prompt else 1),
+        }},
+        *([{"event_type": "step.delta", "index": 0, "delta": picture}] if "picture" in prompt else []),
         {"event_type": "step.stop", "index": 0},
         {"event_type": "interaction.completed", "interaction": {"id": "1", "status": "completed"}},
     )
@@ -78,7 +93,9 @@ class WholeBotTests(BotTestCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.object(drafts, "_CHAT_CALL_GAP", 0.0))
-        self.telegram.results["sendRichMessage"] = self.telegram.results["sendMessage"]
+        self.seen = set()
+        for method in ["sendMessage", "sendRichMessage", "sendPhoto"]:
+            self.telegram.results[method] = partial(self.deliver, method)
         live_statuses, levels = itertools.cycle([0, 1]), itertools.cycle([1, 2, 3, 4, 5])
         self.asked = dict.fromkeys(websites := {
             "api.telegram.org": lambda request: httpx.Response(200, content=b"\x89PNG\r\n\x1a\n"),
@@ -96,6 +113,9 @@ class WholeBotTests(BotTestCase):
         def counted(host, answer):
             def count(request):
                 self.asked[host] += 1
+                if "Hello" in request.content.decode():
+                    # The conversation goes on, or the answer was long.
+                    self.seen.add(f"answer passed on to {host}{request.url.path}")
                 return answer(request)
             return count
 
@@ -111,6 +131,14 @@ class WholeBotTests(BotTestCase):
                 self.slow_steps.append((thread_time() - computed, repr(step)))
 
         self.enterContext(patch.object(asyncio.Handle, "_run", measure))
+
+    def deliver(self, method, parameters):
+        if method == "sendPhoto":
+            self.seen.add("picture")
+        if "This does not work" in parameters.get("rich_message", {}).get("markdown", ""):
+            self.seen.add("failed answer")
+        chat_id = parameters["chat_id"]
+        return message("Hello", message_id=ANSWER_ID, chat=GROUP if chat_id == GROUP["id"] else PRIVATE_CHAT | {"id": chat_id})
 
     async def check_steps(self, do, *arguments):
         """Do something, and fail if it blocks the event loop.
@@ -140,9 +168,6 @@ class WholeBotTests(BotTestCase):
         self.assertNotIn("disabled", self.log.getvalue())
         [enabled] = [names for sent in await self.send("/help") if (names := shown(sent).split("\n⦁ ")[1:])]
         self.assertCountEqual(enabled, [*plugins, "iwaku"])
-        # The AI commands block the event loop once, while they load modules for their first answers.
-        for request in itertools.product(["/openai", "/gpt", "/gemini"], ["天气", "long"]):
-            await self.send(" ".join(request))
         # A garbage collection would count as work of whatever it interrupts. Let it skip all that is loaded now.
         gc.freeze()
         self.addCleanup(gc.unfreeze)
@@ -172,6 +197,11 @@ class WholeBotTests(BotTestCase):
         self.assertEqual(set(JOB_SETTINGS), set(JOBS))
         await self.send_everything(PLUGIN_SETTINGS)
         self.assertNotIn(0, self.asked.values())
+        self.assertEqual(self.seen, {
+            "picture", "failed answer", "answer passed on to shz.al/",
+            "answer passed on to api.openai.com/v1/responses", "answer passed on to api.openai.com/v1/chat/completions",
+            "answer passed on to generativelanguage.googleapis.com/v1beta/interactions",
+        })
         self.assertGreater(len(self.history.documents), 0)
 
     async def test_every_kind_of_update_with_the_debug_plugins(self):

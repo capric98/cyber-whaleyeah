@@ -29,12 +29,14 @@ ORIGINS = [
     {"type": "channel", "date": DATE, "chat": CHANNEL, "message_id": 5},
 ]
 INACCESSIBLE = {"chat": GROUP, "message_id": 5, "date": 0}
+ANSWER_ID = 900  # that of every message from the bot, so this is always its last one
 
 TEXTS = [
     {"text": text} for text in [
         "今天天气很好", "天气 whale " * 400, "\u202e\0 👩‍👩‍👧 <b>&amp; *_[]()~`", " \n ", "/", "/ ", "//", "/@whale_bot",
         "/start", "/help", "/help@other_bot", "/unknown 天气", "天气 /help",
         "/openai", "/openai 天气", "/openai@whale_bot 天气", "/openai long", "/gpt 天气", "/gemini 天气", "/gemini long",
+        "/openai fail", "/gpt fail", "/gemini fail", "/gemini picture",
         "/saucenao", "/拍", "/拍 一下", "/拍\n一下", "/ 拍", "/portal", f"/portal {GROUP["id"]} 7",
     ]
 ]
@@ -48,8 +50,9 @@ CAPTIONS = [
 ]
 REPLIES = [
     {"text": text, **reply}
-    for text in ["/拍 一下", "/saucenao", "/openai 天气", "/gemini 天气"]
+    for text in ["/拍 一下", "/saucenao", "/openai 天气", "/gpt 天气", "/gemini 天气"]
     for reply in [
+        {"reply_to_message": message("an answer", message_id=ANSWER_ID, sender=BOT)},
         {"reply_to_message": message("你好", sender=MEMBER)},
         {"reply_to_message": message("你好", sender=None)},
         {"reply_to_message": message("你好", **AS_CHANNEL)},
