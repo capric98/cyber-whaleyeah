@@ -10,10 +10,10 @@ from google.genai import types
 
 from humanfriendly import parse_size
 
-from whaleyeah.plugins.admin_whitelist import AdminWhitelist
 from whaleyeah.plugins.openai_compatible import xgg_pb_link, remove_credentials
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.plugins.usage_hint import reply_usage_hint
+from whaleyeah.tg.access import AdminWhitelist
 from whaleyeah.rich_message import (
     GIVE_UP_ERRORS,
     RICH_MESSAGE_MAX_LENGTH,

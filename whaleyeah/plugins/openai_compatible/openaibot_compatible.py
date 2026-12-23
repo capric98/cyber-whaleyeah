@@ -15,9 +15,9 @@ from telegram import Message, Update
 from telegram.ext import CommandHandler, ContextTypes
 
 from whaleyeah.credentials import remove_credentials
-from whaleyeah.plugins.admin_whitelist import AdminWhitelist
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.plugins.usage_hint import reply_usage_hint
+from whaleyeah.tg.access import AdminWhitelist
 from whaleyeah.rich_message import (
     GIVE_UP_ERRORS,
     RICH_MESSAGE_MAX_LENGTH,

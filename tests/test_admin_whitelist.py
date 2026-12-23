@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, call, patch
 import httpx
 from telegram.error import Forbidden, TimedOut
 
-from whaleyeah.plugins.admin_whitelist import ADMIN_CACHE_TTL, AdminWhitelist
+from whaleyeah.tg.access import ADMIN_CACHE_TTL, AdminWhitelist
 
 
 def admins(*user_ids):
@@ -28,7 +28,7 @@ class AdminWhitelistTests(unittest.IsolatedAsyncioTestCase):
         timeout.__cause__ = httpx.ReadTimeout("read timed out")
         self.lookup.side_effect = [TimedOut(), timeout, admins(42), admins(43)]
 
-        with self.assertLogs("whaleyeah.plugins.admin_whitelist", level="WARNING") as logs:
+        with self.assertLogs("whaleyeah.tg.access", level="WARNING") as logs:
             self.assertTrue(await whitelist.allows(self.update(42)))
         self.assertIn("-101", logs.output[0])
         self.assertIn("ReadTimeout", logs.output[0])
@@ -42,13 +42,13 @@ class AdminWhitelistTests(unittest.IsolatedAsyncioTestCase):
     async def test_expired_admins_are_not_trusted_if_refresh_fails(self):
         whitelist = AdminWhitelist([-101])
         self.lookup.side_effect = [admins(42), Forbidden("unavailable"), admins(43)]
-        with patch("whaleyeah.plugins.admin_whitelist.monotonic", return_value=10) as clock:
+        with patch("whaleyeah.tg.access.monotonic", return_value=10) as clock:
             self.assertTrue(await whitelist.allows(self.update(42)))
             self.assertFalse(await whitelist.allows(self.update(43)))
             self.lookup.assert_awaited_once_with(chat_id=-101)
 
             clock.return_value += ADMIN_CACHE_TTL
-            with self.assertLogs("whaleyeah.plugins.admin_whitelist", level="WARNING"):
+            with self.assertLogs("whaleyeah.tg.access", level="WARNING"):
                 self.assertFalse(await whitelist.allows(self.update(42)))
             self.assertEqual(self.lookup.await_count, 2)
             self.assertTrue(await whitelist.allows(self.update(43)))

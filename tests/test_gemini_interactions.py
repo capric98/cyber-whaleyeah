@@ -310,7 +310,7 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
     async def test_admin_lookup_recovers_after_repeated_timeouts(self):
         lookup = self.telegram.get_chat_administrators
         lookup.side_effect = [TimedOut(), TimedOut(), lookup.return_value]
-        with self.assertLogs("whaleyeah.plugins", level="WARNING"):
+        with self.assertLogs("whaleyeah.tg.access", level="WARNING"):
             await self.call()
         self.extraction.assert_not_awaited()
         self.assertEqual(self.requests, [])
