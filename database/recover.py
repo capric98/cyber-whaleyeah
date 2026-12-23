@@ -1,113 +1,134 @@
 #!/usr/bin/env python3
 # coding: utf-8
+"""Import the messages of a Telegram JSON export into the search history."""
+
 import argparse
 import asyncio
-import ijson
 import json
 import logging
-import time
 
+from collections import Counter
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from itertools import batched
+from typing import Any
+
+import ijson
 import jieba
 
-from datetime import datetime
+from telegram import Chat, Message, Update, User
 
-from whaleyeah import init_database, mob, trim_tokens
-from telegram.ext import Application
-from telegram import Message, Update, Chat, User
+from whaleyeah.database import init_database, init_database_indexes, mob
+from whaleyeah.iwaku import trim_tokens
 
-if __name__=="__main__":
+
+BATCH_SIZE = 5000
+logger = logging.getLogger(__name__)
+
+
+def is_indexed(msg: dict[str, Any]) -> bool:
+    """Whether live indexing would have stored this message."""
+    return (
+        msg["type"] == "message"  # not a service message
+        and "forwarded_from" not in msg
+        and "via_bot" not in msg
+        and msg["from_id"].startswith("user")  # not sent as a channel or anonymous admin
+        and bool(msg["text"])
+    )
+
+
+def history_document(msg: dict[str, Any], chat_id: int) -> dict[str, Any]:
+    """Convert an exported message into the document that live indexing stores."""
+    text = msg["text"]
+    date = datetime.fromtimestamp(int(msg["date_unixtime"]), UTC)
+    chat = Chat(chat_id, msg["type"])
+    sender = User(id=int(msg["from_id"].removeprefix("user")), first_name=msg["from"], is_bot=False)
+    reply_id = msg.get("reply_to_message_id")
+    message = Message(
+        message_id=msg["id"],
+        date=date,
+        chat=chat,
+        from_user=sender,
+        reply_to_message=Message(message_id=reply_id, date=date, chat=chat) if reply_id else None,
+        text=text,
+    )
+    return {
+        "from": sender.id,
+        "chat": chat_id,
+        "mid": msg["id"],
+        "text": text,
+        "date": date,
+        "json": Update(msg["id"], message).to_json(),
+        "tokens": trim_tokens(jieba.lcut_for_search(text)),
+    }
+
+
+def read_documents(dump: str, chat_id: int, skipped: Counter[str]) -> Iterator[dict[str, Any]]:
+    with open(dump, "rb") as f:
+        for msg in ijson.items(f, "messages.item"):
+            try:
+                document = history_document(msg, chat_id) if is_indexed(msg) else None
+            except Exception as exc:
+                # Report an unreadable message, but do not let it stop the import.
+                logger.warning(f"skipped message {msg.get("id")}: {exc!r}")
+                skipped["unreadable"] += 1
+                continue
+            if document is None:
+                skipped["not indexed"] += 1
+            else:
+                yield document
+
+
+async def import_history(dump: str, chat_id: int, *, drop: bool) -> None:
+    if drop:
+        await mob.history.drop()
+    # Dropping the history also drops its index, which the bot creates only at startup.
+    await init_database_indexes()
+
+    imported = 0
+    skipped: Counter[str] = Counter()
+    for batch in batched(read_documents(dump, chat_id, skipped), BATCH_SIZE):
+        await mob.history.insert_many(batch)
+        imported += len(batch)
+        logger.info(f"imported {imported:8d} messages...")
+
+    logger.info(
+        f"done: {imported} messages imported, {skipped["not indexed"]} skipped as live indexing would, "
+        f"{skipped["unreadable"]} skipped as unreadable"
+    )
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(
         prog="recover.py",
         description="Recovery history from telegram dumped json.",
         epilog="_(:з」∠)_",
     )
-
     parser.add_argument("-c", "--config", type=str, help="configuration json file", default="config.json")
     parser.add_argument("-f", "--dump", type=str, help="telegram json dump file", default="result.json")
     args = parser.parse_args()
 
-    with open(args.config, "r", encoding="utf-8") as f:
+    with open(args.config, encoding="utf-8") as f:
         config = json.load(f)
 
-
-    if "log_level" not in config: config["log_level"] = "info"
-
     logging.basicConfig(
-        format="[%(levelname)s] %(asctime)s - %(name)s - %(message)s", level=logging.getLevelName(config["log_level"].upper()),
+        format="[%(levelname)s] %(asctime)s - %(name)s - %(message)s",
+        level=config.get("log_level", "info").upper(),
         datefmt="%Y-%m-%d %H:%M:%S",
     )
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    logger = logging.getLogger(__name__)
     jieba.setLogLevel(logger.getEffectiveLevel())
 
+    # Check the export before offering to drop the history.
+    with open(args.dump, "rb") as f:
+        chat_id = next(ijson.items(f, "id"), None)
+    if chat_id is None:
+        parser.error(f"{args.dump} is not a JSON export of a single chat")
 
     init_database(config["database"])
-    bot = Application.builder().token(config["token"]).build().bot
+    answer = input("WARNING: Do you want to DROP ALL the history in the database! [Y/N]")
+    # Motor binds to the running event loop, so the whole import shares one.
+    asyncio.run(import_history(args.dump, chat_id, drop=answer.strip().upper() == "Y"))
 
 
-    confirm = (input("WARNING: Do you want to DROP ALL the history in the database! [Y/N]")).strip().upper()
-    if confirm=="Y":
-        asyncio.run(mob.history.drop())
-
-
-    with open(args.dump, "r", encoding="utf-8") as f:
-        chat_id  = next(ijson.items(f, "id"))
-
-    f = open(args.dump, "r", encoding="utf-8")
-    messages = ijson.items(f, "messages.item")
-    
-    count = 0
-    lastt = 0
-
-    for msg in messages:
-
-        count += 1
-        currt = time.time()
-        if currt-lastt>1:
-            logger.info(f"parsed {count:8d} records...")
-            lastt = currt
-
-        if "forwarded_from" in msg: continue
-        try:
-            obj = Update(
-                msg["id"],
-                Message(
-                    message_id=msg["id"],
-                    date=datetime.fromtimestamp(float(msg["date_unixtime"])),
-                    chat=Chat(
-                        chat_id,
-                        msg["type"],
-                    ),
-                    from_user=User(id=int(msg["from_id"][4:]), first_name=msg["from"], is_bot=False),
-                    reply_to_message=None if "reply_to_message_id" not in msg else Message(
-                        message_id=msg["reply_to_message_id"],
-                        date=datetime.fromtimestamp(float(msg["date_unixtime"])),
-                        chat=Chat(
-                            chat_id,
-                            msg["type"],
-                        ),
-                    ),
-                    text=msg["text"],
-                ),
-            )
-            # logger.info(obj)
-
-            seg = jieba.cut_for_search(msg["text"])
-            seg = [v for v in seg]
-
-            mob_doc = {
-                "from": obj.message.from_user.id,
-                "chat": chat_id,
-                "mid": msg["id"],
-                "text": msg["text"],
-                "date": obj.message.date,
-                "json": obj.to_json(),
-                "tokens": trim_tokens(seg),
-            }
-            asyncio.run(mob.history.insert_one(mob_doc))
-        except:
-            pass
-
-
-    # asyncio.run(mob.database.)
-    f.close()
+if __name__ == "__main__":
+    main()
