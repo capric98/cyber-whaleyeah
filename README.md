@@ -6,9 +6,9 @@
    turn on the inline mode of the bot with `/setinline` at @BotFather. The bot
    also has to receive all messages of the group: make it an administrator, or
    turn off its privacy mode with `/setprivacy` before you add it.
-2. With the account that will run the services, create the directories of
-   PostgreSQL, and `.env` with the IDs of this account and a new password for the
-   database. Values that `.env` already contains stay as they are:
+2. Create the directories of PostgreSQL, and `.env` with the IDs of your account
+   and a new password for the database. Values that `.env` already contains stay as
+   they are:
 
    ```bash
    mkdir -p data/postgres data/backup && chmod 700 data
@@ -17,6 +17,9 @@
    grep -q '^MYGID=.' .env || printf '\nMYGID=%s\n' "$(id -g)" >> .env
    grep -q '^POSTGRES_PASSWORD=.' .env || printf '\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env
    ```
+
+   The containers run as this account. If you work as root, give them
+   [an account of their own](#the-account-of-the-containers) now.
 
 3. Build and start the bot, together with PostgreSQL:
 
@@ -93,9 +96,10 @@ Use `control.sh` to control the bot after the initial deployment:
 
 `--no-logs` also works with `restart`. Restart and build target only the bot;
 PostgreSQL must already be running and healthy before build. The script works from
-any working directory and defaults `MYUID`/`MYGID` to the current account's IDs,
-while honoring exported overrides. For example,
-`MYUID=1000 MYGID=1000 ./control.sh build` uses those IDs for the rebuilt bot.
+any working directory. It takes `MYUID` and `MYGID`, the IDs of
+[the account of the containers](#the-account-of-the-containers), each on its own
+from the environment, otherwise from `.env`, otherwise from the current account.
+An empty variable counts as not set.
 Press Ctrl+C to leave the log view while the bot continues running.
 
 Python dependencies are locked in `uv.lock` and installed into the application image at build time. Container restarts do not download or reinstall dependencies. Source-only rebuilds reuse the cached dependency layer.
@@ -138,16 +142,39 @@ blocked or removed the bot, is not generated, or stops being generated. All
 other messages, such as the answers to other commands and scheduled
 notifications, wait their turn in the same way.
 
-Use the same host account and UID/GID settings for subsequent `docker compose up`
-commands, including rebuilds. All services run as `${MYUID:-1000}:${MYGID:-1000}`;
-omitting these variables uses `1000:1000`, which may lose access to the
-bind-mounted configuration files and the data of PostgreSQL. The configured
-user needs read access to `etc/config.json` and `etc/postgres-init.sql`, and
-read/write access to the directory `data/postgres` and the files in it. The same
-applies to `etc/mongod.conf` and `database` as long as MongoDB is in use.
+### The account of the containers
 
-Compose reads `MYUID` and `MYGID` from the project's `.env` file automatically;
-shell environment values take precedence.
+All services run with the user ID `MYUID` and the group ID `MYGID`. Keep both in
+`.env`, so that every command uses the same ones. Compose prefers variables of the
+shell to `.env`, and uses `1000` for an ID that it finds in neither of them.
+
+This account has to own the directory `data/postgres` and the files in it, and to be
+able to read `etc/config.json` and `etc/postgres-init.sql`. As long as MongoDB is in
+use, the same applies to `database` and `etc/mongod.conf`.
+
+The containers should not run as root. If you work as root, create an account for
+them, without a password, a login or a home directory:
+
+```bash
+useradd --system --user-group --no-create-home --shell /usr/sbin/nologin whaleyeah
+```
+
+Then stop the services, hand the files over, change `.env`, and create the
+containers again. This also changes the account of an existing installation. One that
+still uses MongoDB [moves its history](#update-an-installation-with-mongodb) first,
+and changes the account afterwards:
+
+```bash
+docker compose stop
+chown -R whaleyeah:whaleyeah data/postgres
+chgrp whaleyeah etc/config.json && chmod 640 etc/config.json
+sed -i '/^MYUID=/d; /^MYGID=/d' .env
+printf '\nMYUID=%s\nMYGID=%s\n' "$(id -u whaleyeah)" "$(id -g whaleyeah)" >> .env
+docker compose up -d whaleyeah
+```
+
+A new installation needs neither the first nor the last command; go on with step 3
+instead. root can still call `control.sh`.
 
 ## PostgreSQL
 
@@ -247,7 +274,8 @@ PostgreSQL 20 cannot read the files of 19, and its image refuses to start on the
 Such an update needs a dump and a restore: stop the bot with
 `docker compose stop whaleyeah`, so that nothing is missing in the dump, run
 `./control.sh backup`, stop PostgreSQL, move `data/postgres` away and create an
-empty one, change the image in `docker-compose.yml`, start only PostgreSQL with
+empty one that belongs to [the account of the containers](#the-account-of-the-containers),
+change the image in `docker-compose.yml`, start only PostgreSQL with
 `docker compose up -d --wait whaleyeah-postgres`, and restore the dump as above.
 Keep the old directory until the new database works.
 
@@ -310,7 +338,8 @@ more than about eight words, or ten Chinese characters in a row, gets no such an
 
 Messages that the bot has not seen can be added from an export. Open the group in
 Telegram Desktop, choose "Export chat history" and the format JSON; media files are
-not needed. Then, while PostgreSQL runs:
+not needed. [The account of the containers](#the-account-of-the-containers) has to be
+able to read the file. Then, while PostgreSQL runs:
 
 ```bash
 docker compose run --rm --no-deps -v /path/to/result.json:/result.json:ro \
