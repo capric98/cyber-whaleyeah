@@ -609,6 +609,13 @@ class TablesTests(VerifyTestCase):
                 await tables._connection.execute("DELETE FROM messages")
         self.assertEqual(len(before), 7)
 
+    async def test_databases_that_do_not_answer(self):
+        """Neither of them may keep the check waiting for ever."""
+        await self.move()
+        async with tables_at_one_moment(self.database) as tables:
+            self.assertEqual(await tables._one("SHOW statement_timeout"), ("10min",))
+        self.assertEqual(self.mongodb.real_client.options.pool_options.socket_timeout, 600)
+
     async def test_revisions_of_imported_messages(self):
         """They are relative to the last import of the same chat."""
         await self.move()

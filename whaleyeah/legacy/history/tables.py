@@ -87,6 +87,7 @@ class Tables:
 async def tables_at_one_moment(database: Database) -> AsyncGenerator[Tables]:
     async with database.connection(limit=math.inf) as connection:
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        await connection.execute("SET LOCAL statement_timeout = '10min'")
         yield Tables(connection)
 
 

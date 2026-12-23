@@ -15,6 +15,7 @@ from ...tool import Problem
 
 
 CONNECT_LIMIT = 10  # seconds
+ANSWER_LIMIT = 600  # seconds, because MongoDB has to read the whole collection to count it
 BATCH = 1000
 
 
@@ -55,7 +56,7 @@ async def old_history(address: str, name: str) -> AsyncGenerator[OldHistory]:
     if not names_mongodb(address):
         raise Problem("Name the MongoDB database with --from, such as --from mongodb://whaleyeah-mongodb:27017.")
     try:
-        client = AsyncMongoClient(address, serverSelectionTimeoutMS=1000 * CONNECT_LIMIT)
+        client = AsyncMongoClient(address, serverSelectionTimeoutMS=1000 * CONNECT_LIMIT, socketTimeoutMS=1000 * ANSWER_LIMIT)
     except (ConfigurationError, ValueError):  # Its text may quote a part of the password.
         raise Problem("PyMongo does not accept the address of the MongoDB database.") from None
     try:
