@@ -285,7 +285,7 @@ them, in any order. Capital and small letters are the same, and so are `GPT-4`,
 | Up to three Chinese characters are found as typed. | `小明` finds `王小明`; `猫` finds `猫粮` |
 | From four Chinese characters on, it is enough if each occurs next to one of its neighbours in the query. So the words may stand apart or in another order. | `数据库迁移` finds `昨天迁移了数据库` |
 | Signs inside a name count, and so does the end of `C++` or `C#`. Other signs next to a word are ignored. Signs that stand alone, such as an emoji, are found as typed. | `node.js` does not find `node_js`; `重启？` finds `重启了` |
-| A single letter, digit or sign is only searched together with other parts. | `plan b` is searched, `b` alone gets no answer |
+| Single letters from `a` to `z`, digits and signs such as `?` are only searched together with something else. | `plan b` is searched; `b` and `a b` get no answer |
 
 If no message contains all parts, the bot shows up to 20 messages that come
 closest, under the title `没有完全匹配，以下是最接近的消息`. They contain as many parts as
@@ -298,7 +298,9 @@ possible, and each part may have one mistake:
 | three Chinese characters | one that is wrong or missing | `王晓明` finds `王小明` |
 | two Chinese characters | one or two others between them | `睡觉` finds `睡个大觉` |
 
-The first character of a word, digits and signs have to be right.
+The first character of a word, digits and signs have to be right, and so does a
+word of more than 20 characters. Single characters do not count here. A query of
+more than about eight words, or ten Chinese characters in a row, gets no such answer.
 
 ## Import chat history
 
