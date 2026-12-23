@@ -2,8 +2,12 @@
 
 import base64
 import unittest
+from unittest.mock import patch
 
-from fake_ai import JPEG, KEY, PHOTO, PICTURE, PNG, AITestCase
+import httpx2
+from openai import _base_client
+
+from fake_ai import JPEG, KEY, PHOTO, PICTURE, PNG, AITestCase, Reply
 from fake_telegram import GROUP, MEMBER, message
 
 
@@ -11,11 +15,13 @@ def data_url(mime_type, content):
     return f"data:{mime_type};base64,{base64.b64encode(content).decode()}"
 
 
-class RequestTests(AITestCase):
-    """Services that imitate OpenAI are picky, so these requests must not change by accident."""
-
+class OpenAITestCase(AITestCase):
     def only_openai(self):
         return {name: service for name, service in self.services.items() if name != "gemini"}
+
+
+class RequestTests(OpenAITestCase):
+    """Services that imitate OpenAI are picky, so these requests must not change by accident."""
 
     def sent(self, service):
         """Return the last request without the conversation, and the conversation."""
@@ -98,7 +104,7 @@ class RequestTests(AITestCase):
                 self.assertEqual(service.requests[-1].headers["x-title"], "whale")
 
 
-class OptionTests(AITestCase):
+class OptionTests(OpenAITestCase):
     async def test_format_and_address_have_several_names(self):
         for options, address in [
             ({}, "https://api.openai.com/v1/responses"),
@@ -129,6 +135,102 @@ class OptionTests(AITestCase):
                 await self.ask("/openai hi")
                 await self.stop_bot()
                 self.assertEqual(addresses, [address])
+
+    async def test_unknown_format_is_named(self):
+        await self.start_bot(plugins={"chat": self.services["chat"].options | {"api_type": "chatty"}})
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\][^\n]*/chat: [^\n]*chatty")
+
+    async def test_mistake_in_the_parameters_shows_at_the_start(self):
+        await self.start_bot(plugins={"chat": self.services["chat"].options | {"create_params": {"temprature": 1}}})
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\][^\n]*plugins\.chat: disabled because of TypeError: [^\n]*temprature")
+
+    async def test_pictures_can_be_switched_off(self):
+        for option in ["enable_vision", "multimodal", "support_vision"]:
+            await self.start(**{option: False})
+            for name, service in self.only_openai().items():
+                with self.subTest(name, option=option):
+                    service.requests.clear()
+                    document = {"file_id": "a.pdf", "file_unique_id": "4", "mime_type": "application/pdf"}
+                    for fields, refusal in [
+                        (PHOTO, "当前模型未启用图片输入，请改用文字提问。"), (PICTURE, "当前模型未启用图片输入，请改用文字提问。"),
+                        ({"document": document}, "尚不支持图片以外的文件哦😭"),
+                    ]:
+                        self.assertEqual(await self.ask(caption=f"/{name} describe", **fields), [refusal])
+                        self.assertEqual(
+                            await self.ask(f"/{name} describe", reply_to_message=message(caption="Look", **fields)), [refusal],
+                        )
+                        self.assertEqual(self.telegram.sent("getFile"), [])
+                    self.assertEqual(service.requests, [])
+                    self.assertEqual(await self.ask(f"/{name} hi"), ["Hello world"])
+            await self.stop_bot()
+
+
+class AnswerTests(OpenAITestCase):
+    async def test_failed_response(self):
+        await self.start()
+        streamed, whole = self.services["responses"], self.services["responses_whole"]
+        failed = whole.whole(Reply(parts=())) | {"status": "failed", "error": {"code": "server_error", "message": "too busy"}}
+        streamed.replies = [
+            streamed.stream(streamed.events(Reply())[1], end=[{"type": "response.failed", "response": failed}]),
+            streamed.stream([{"type": "response.failed", "response": failed | {"error": None}}]),
+        ]
+        whole.replies = [httpx2.Response(200, json=failed)]
+        self.assertEqual(await self.ask("/responses hi"), ["Hello world\n\n❌ 生成内容时出错:\ntoo busy"])
+        self.assertEqual(await self.ask("/responses hi"), ["❌ 生成内容时出错:\nOpenAI streaming error"])
+        self.assertEqual(await self.ask("/responses_whole hi"), ["❌ 生成内容时出错:\ntoo busy"])
+
+    async def test_stream_may_end_without_a_final_event(self):
+        await self.start()
+        for name in ["chat", "responses"]:
+            with self.subTest(name):
+                service = self.services[name]
+                service.replies = [service.stream(service.events(Reply())[1])]
+                self.assertEqual(await self.ask(f"/{name} hi"), ["Hello world"])
+                await self.ask(f"/{name} more", reply_to_message=self.delivered[-1])
+                self.assertEqual(service.turns(), [("user", "hi"), ("assistant", "Hello world"), ("user", "more")])
+
+    async def test_blank_space_around_an_answer_is_not_remembered(self):
+        await self.start()
+        for name, service in self.only_openai().items():
+            with self.subTest(name):
+                service.replies = [Reply(parts=["\n Hello", " world \n"])]
+                self.assertEqual(await self.ask(f"/{name} hi"), ["Hello world"])
+                await self.ask(f"/{name} more", reply_to_message=self.delivered[-1])
+                self.assertEqual(service.turns(), [("user", "hi"), ("assistant", "Hello world"), ("user", "more")])
+
+    async def test_other_content_than_text_is_an_error(self):
+        await self.start()
+        service = self.services["chat"]
+        service.replies = [service.stream(service.events(Reply(parts=["Hello", [{"type": "text", "text": "structured"}]]))[1])]
+        self.assertEqual(
+            await self.ask("/chat hi"), ["Hello\n\n❌ 生成内容时出错:\nunexpected response content: list"],
+        )
+        self.assertEqual(service.open_streams, 0)
+
+    async def test_answer_without_choices_is_empty(self):
+        await self.start()
+        self.services["chat_whole"].replies = [httpx2.Response(200, json={"error": "overloaded"})]
+        self.assertEqual(await self.ask("/chat_whole hi"), ["API未返回错误信息，但回复为空。"])
+
+    async def test_connection_that_fails(self):
+        await self.start()
+        self.enterContext(patch.object(_base_client, "INITIAL_RETRY_DELAY", 0))
+        for name, service in self.only_openai().items():
+            with self.subTest(name):
+                service.replies = [httpx2.ConnectError("no route")] * 3
+                self.assertEqual(await self.ask(f"/{name} hi"), ["❌ 生成内容时出错:\nConnection error."])
+                self.assertEqual(len(service.requests), 3)
+
+    async def test_secret_headers_stay_secret(self):
+        """They are among the options that the bot only passes on."""
+        await self.start(create_params={"extra_headers": {"Authorization": "Bearer tenant-token-123"}})
+        for name, service in self.only_openai().items():
+            with self.subTest(name):
+                service.replies = [Reply(status=400, error="no access with tenant-token-123")]
+                [answer] = await self.ask(f"/{name} hi")
+                self.assertEqual(service.requests[-1].headers["authorization"], "Bearer tenant-token-123")
+                self.assertIn("no access with ****************", answer)
+                self.assertNotIn("tenant-token", answer + self.log.getvalue())
 
 
 if __name__ == "__main__":

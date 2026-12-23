@@ -76,16 +76,22 @@ class Service:
         service = self
         service.open_streams += 1
 
+        async def content():
+            for event in beginning:
+                yield service.encode(event)
+            for event in parts:
+                yield service.encode(event)
+                await pause()
+            for event in end:
+                yield service.encode(event)
+            yield b"data: [DONE]\n\n"
+
         class Body(httpx2.AsyncByteStream):
-            async def __aiter__(self):
-                for event in beginning:
-                    yield service.encode(event)
-                for event in parts:
-                    yield service.encode(event)
-                    await pause()
-                for event in end:
-                    yield service.encode(event)
-                yield b"data: [DONE]\n\n"
+            def __init__(self):
+                self.content = content()
+
+            def __aiter__(self):
+                return self.content
 
             async def aclose(self):
                 service.open_streams -= 1

@@ -43,8 +43,8 @@ PLUGINS: dict[str, str | None] = {
     "chatterbox": "debug.chatterbox",
     "gemini": "ai.gemini",
     "inlineexample": "debug.inlineexample",
-    "openai": None,
-    "openai_compatible": None,
+    "openai": "ai.openai",
+    "openai_compatible": "ai.openai",
     "saucenao": "saucenao",
 }
 # The module for an entry of "jobs" with this name.

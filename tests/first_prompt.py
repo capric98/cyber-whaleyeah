@@ -19,10 +19,6 @@ def loaded():
 
 
 class FirstPrompt(AITestCase):
-    def setUp(self):
-        super().setUp()
-        self.services = {"gemini": self.services["gemini"]}
-
     async def test_everything_is_loaded_before(self):
         await self.start()
         before = loaded()

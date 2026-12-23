@@ -59,25 +59,25 @@ Python dependencies are locked in `uv.lock` and installed into the application i
 
 The bot uses OpenAI SDK 3.71 and Gemini SDK 3.11 with HTTPX2 for SDK requests.
 Telegram and the existing HTTP helpers continue to use HTTPX 0.28. Gemini is
-pinned to a reviewed release because the plugin reconstructs Interactions API streams.
-`tool.uv.constraint-dependencies` bounds selected transitive dependencies to the
-tested major or pre-1.0 minor series. Compatibility tests cover Gemini tool
-history, OpenAI Chat Completions and Responses, Telegram webhooks and
+pinned to a reviewed release because the bot reconstructs Interactions API
+streams. `tool.uv.constraint-dependencies` bounds selected transitive
+dependencies to the tested major or pre-1.0 minor series. Tests cover Gemini
+tool history, OpenAI Chat Completions and Responses, Telegram webhooks and
 scheduling, streaming JSON, Motor client initialization, and streamed draft rate
 limits.
 
-The Gemini and OpenAI-compatible commands require the sender to be an
-administrator of at least one chat in the plugin's `whitelist_chat` list.
-The bot remembers a chat's administrators for five minutes, so role changes can
-take up to five minutes to take effect. If Telegram times out,
-the bot retries once. A failed lookup leaves other chats eligible and is
-never cached. If no chat confirms access, the bot skips that command.
+The AI commands require the sender to be an administrator of at least one chat
+in the `whitelist_chat` list of the command. The bot remembers a chat's
+administrators for five minutes, so role changes can take up to five minutes to
+take effect. If Telegram times out, the bot retries once. A failed lookup leaves
+other chats eligible and is never cached. If no chat confirms access, the bot
+skips that command.
 
-When `/gemini` or `/openai` has no prompt, the bot sends a usage example and
-deletes it 15 seconds later in both groups and private chats. The original
-command and any message it replies to stay in the chat.
+When an AI command has no prompt, the bot sends a usage example and deletes it
+15 seconds later in both groups and private chats. The original command and any
+message it replies to stay in the chat.
 
-The OpenAI-compatible and Gemini commands stream their answers as Telegram
+The AI commands stream their answers as Telegram
 drafts, updated at most once every 2.5 seconds; text generated in between is
 kept and sent with the next update. Drafts work in private chats only; groups
 see the typing action instead. Telegram counts drafts and typing actions
@@ -186,58 +186,57 @@ formatting. The first level after a start is not announced. A chat that cannot
 be reached is told at the next check, if the level still differs from the last
 one that it knows.
 
-## Gemini
+## AI commands
 
-The Gemini plugin uses the Interactions API with `google-genai==3.11.0` and
-defaults to `gemini-3.5-flash-lite`. Set `model` in the plugin configuration to
-override it. The default model accepts text, images, audio, and PDF documents
-and produces text; image generation requires a model that supports image output.
-
-The client explicitly uses `v1beta` to preserve existing model aliases and API
-behavior across the SDK 3 upgrade. Code-execution results may contain text or
-multimodal content; both forms are retained in conversation memory, with text
-and the last inline image delivered to Telegram.
-
-Add a Gemini entry to `plugins` in your configuration, using your API key and
-the same administrator whitelist mechanism as the other AI plugins:
+Each entry of `plugins` for an AI service is a command of its own. There can be any
+number of them, for Gemini, OpenAI and services that imitate OpenAI:
 
 ```json
+"openai": {
+    "api_key": "YOUR_OPENAI_API_KEY",
+    "model": "gpt-4o",
+    "whitelist_chat": [-1001145141919810]
+},
 "gemini": {
     "api_key": "YOUR_GEMINI_API_KEY",
-    "model": "gemini-3.5-flash-lite",
     "generation_config": {"thinking_level": "high"},
-    "memory_size": 10,
-    "max_attachment_size": "10MiB",
-    "whitelist_chat": [-1001145141919810],
-    "tools": ["google_search", "url_context", "code_execution"]
+    "tools": ["google_search", "url_context", "code_execution"],
+    "whitelist_chat": [-1001145141919810]
+},
+"llama": {
+    "__module_name__": "openai_compatible",
+    "api_key": "YOUR_API_KEY",
+    "endpoint": "https://ai.example.com/v1",
+    "api_type": "chat",
+    "model": "llama",
+    "whitelist_chat": [-1001145141919810]
 }
 ```
 
-`generation_config` is passed to every Interactions API request, including
-follow-up turns. Omit it to use the model defaults. Supported `thinking_level`
-values depend on the model; `gemini-3.5-flash-lite` accepts `minimal`, `low`,
-`medium`, and `high`. Tool names may optionally use a `tool_` prefix, so
-`tool_code_execution` and `code_execution` enable the same tool.
+All of them have these options:
 
-A prompt may contain, or reply to, a photo, a sticker, a voice message, a video
-or any other file, which is sent to the model. If a file is larger than
-`max_attachment_size` or cannot be downloaded, the bot says so and asks nothing.
-A request fails after ten minutes without a sign of life.
+| Option | Default | Use |
+| --- | --- | --- |
+| `api_key` | required | any word will do for a service without keys |
+| `model` | required, but `gemini-3.5-flash-lite` for Gemini | |
+| `command` | the name of the entry | the command, or a list of commands |
+| `whitelist_chat` | nobody | a chat or a list of chats, whose administrators may use the command |
+| `memory_size` | `10` | how many answers can be continued; `0` disables the memory |
+| `max_attachment_size` | `10MiB` | the limit for each file |
 
-Each request sends its full conversation history with `store=false`. Conversation
-memory stays in the bot process. A new command starts a separate conversation;
-replying to an answer continues the conversation behind it. Replies to the same
-answer create independent branches. If the bot no longer knows the answer, only
-the replied-to message and the current input are sent. The bot remembers the
-Telegram ids of files, not their contents, and downloads them again whenever the
-conversation goes on.
+They also behave alike. A prompt may contain, or reply to, a file: a photo, a
+sticker, a voice message, a video or any other document. Gemini gets files of every
+kind, the other services only pictures. If the service does not take a file, or if
+it is too large or cannot be downloaded, the bot says so and asks nothing. A
+request fails after ten minutes without a sign of life.
 
-`memory_size` is the number of answers that can be continued (not the number of
-turns in each conversation). The oldest are forgotten first. The default is 10,
-and 0 disables the memory. Restarting the bot clears it. Complete model steps,
-tool results, citations, and thought signatures are retained for subsequent
-turns; Telegram formatting is kept out of the API history. Failed and empty
-answers are reported, but not remembered.
+A new command starts a separate conversation; replying to an answer continues the
+conversation behind it. Replies to the same answer create independent branches. If
+the bot no longer knows the answer, only the replied-to message and the current
+input are sent. The bot remembers the Telegram ids of files, not their contents,
+and downloads them again whenever the conversation goes on. The memory is in the
+bot process, so restarting the bot clears it. The oldest answers are forgotten
+first. Failed and empty answers are reported, but not remembered.
 
 An answer of more than 32768 characters goes to [shz.al](https://shz.al/), and
 the bot sends the link, with which everybody can read it for three days. For
@@ -245,7 +244,45 @@ another service of the same kind, set `paste_url` at the top level of the
 configuration to its address. If `paste_url` is empty, or if the service fails,
 the bot sends the answer as a file, `answer.md`.
 
-Run the migration tests with `uv run --frozen python -m unittest discover -s tests`.
+### OpenAI and compatible services
+
+| Option | Default | Use |
+| --- | --- | --- |
+| `endpoint` or `base_url` | OpenAI | the address of the service, usually with `/v1` at the end |
+| `api_type` or `message_format` | `responses` | `chat` for the Chat Completions API, which most other services have |
+| `create_params` | `{}` | more parameters for each request, such as `temperature`, `tools` or `extra_headers` |
+| `stream` | `true` | `false` for services that cannot stream |
+| `enable_vision`, `multimodal` or `support_vision` | `true` | `false` for models that take no pictures |
+
+`"use_responses_api": false` still means `"api_type": "chat"`. The bot checks the names
+in `create_params` when it starts, and disables the command if the SDK does not know
+one. Use `extra_body` for parameters that only your service has.
+
+### Gemini
+
+The command uses the Interactions API with `google-genai==3.11.0`. The default model
+accepts text, images, audio, and PDF documents and produces text; image generation
+requires a model that supports image output.
+
+The client explicitly uses `v1beta` to preserve existing model aliases and API
+behavior across the SDK 3 upgrade. Code-execution results may contain text or
+multimodal content; both forms are retained in conversation memory, with text
+and the last inline image delivered to Telegram.
+
+`generation_config` is passed to every Interactions API request, including
+follow-up turns. Omit it to use the model defaults. Supported `thinking_level`
+values depend on the model; `gemini-3.5-flash-lite` accepts `minimal`, `low`,
+`medium`, and `high`. The `tools` are `google_search`, `url_context`, `code_execution`
+and `google_maps`. Their names may use a `tool_` prefix, so `tool_code_execution` and
+`code_execution` enable the same tool.
+
+Each request sends its full conversation history with `store=false`. Complete model
+steps, tool results, citations, and thought signatures are retained for subsequent
+turns; Telegram formatting is kept out of the API history.
+
+## Tests and updates
+
+Run the tests with `uv run --frozen python -m unittest discover -s tests`.
 After changing source code or dependencies, with MongoDB already running and
 healthy, run `./control.sh build` to rebuild and apply the application image.
 Use `./control.sh restart` for a process restart with the existing image.

@@ -35,7 +35,6 @@ class ChatTestCase(AITestCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch("whaleyeah.features.ai.chat.Memory", StoringMemory))
-        self.services = {"gemini": self.services["gemini"]}
 
 
 class AnswerTests(ChatTestCase):
@@ -117,7 +116,6 @@ class AnswerTests(ChatTestCase):
                     self.assertEqual(service.turns(), [("user", "hello", JPEG_TURN)])
 
     async def test_command_may_have_several_names(self):
-        self.services = {name: self.services[name] for name in ["chat", "gemini"] if name in self.services}
         await self.start_bot(plugins={
             name: service.options | {"command": [name, f"{name}_Two"]} for name, service in self.services.items()
         })
@@ -440,18 +438,19 @@ class FailureTests(ChatTestCase):
                         self.assertEqual(service.open_streams, 0)
                         await self.assert_not_remembered(name, service)
 
-    async def test_broken_connection_has_a_name(self):
+    async def test_connection_that_breaks_off(self):
         await self.start()
 
         async def break_off():
-            raise httpx2.ReadTimeout("")
+            raise httpx2.ReadError("")
 
         for name, service in self.services.items():
             with self.subTest(name):
                 if service.streams:
                     service.replies = [Reply(parts=["Hello", " world"], pause=break_off)]
                     [answer] = await self.ask(f"/{name} hi")
-                    self.assertRegex(answer, r"^Hello\n\n❌ 生成内容时出错:\n\w+")
+                    self.assertEqual(answer, "Hello\n\n❌ 生成内容时出错:\nConnection error.")
+                    await self.assert_not_remembered(name, service)
 
     async def test_empty_answer_is_reported(self):
         await self.start()
@@ -474,7 +473,6 @@ class FailureTests(ChatTestCase):
                 self.expect_error(r"token \*{11} is odd".replace("token", "[Tt]oken"))
                 self.telegram.errors.clear()
                 await self.assert_not_remembered(name, service)
-
 
     async def test_report_of_a_failed_delivery_does_not_ignore_flood_control(self):
         await self.start()
@@ -566,10 +564,18 @@ class LongAnswerTests(ChatTestCase):
                 self.websites["paste.example"] = self.serve_paste
 
     async def test_file_replaces_the_link(self):
-        for paste_url, response in [
-            ("", None), (None, None), ("https://shz.al/", httpx.Response(500)), ("https://shz.al/", httpx.Response(200, json={})),
+        def serve(request):
+            self.pastes.append(request)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        self.websites["shz.al"] = serve
+        for paste_url, response, problem in [
+            ("", None, None), (None, None, None), ("https://shz.al/", httpx.Response(500), "500"),
+            ("https://shz.al/", httpx.Response(200, json={}), "url"),
+            ("https://shz.al/", httpx.ReadTimeout(""), "ReadTimeout"),  # has no text
         ]:
-            self.websites["shz.al"] = lambda request: self.pastes.append(request) or response
             await self.start_bot(
                 paste_url=paste_url, plugins={name: service.options for name, service in self.services.items()},
             )
@@ -581,7 +587,8 @@ class LongAnswerTests(ChatTestCase):
                     [(file_name, content, _)] = await self.ask(f"/{name} hi")
                     self.assertEqual((file_name, content.decode()), ("answer.md", "长" * 32769))
                     self.assertEqual(len(self.pastes), 1 if paste_url else 0)
-                    self.assertEqual("could not upload" in self.log.getvalue(), bool(paste_url))
+                    if problem:
+                        self.assertRegex(self.log.getvalue(), rf"\[WARNING\][^\n]*could not upload[^\n]*{problem}")
                     await self.ask(f"/{name} more", reply_to_message=self.delivered[-1])
                     self.assertEqual(service.turns()[0], ("user", "hi"))
             await self.stop_bot()

@@ -3,42 +3,15 @@
 import io
 import logging
 import unittest
-from unittest.mock import AsyncMock
 
 from telegram.error import InvalidToken
 
-from fake_ai_plugins import FILE_URL, AIPluginTestCase
 from fake_bot import BotTestCase
 from fake_server import start_server
 from fake_telegram import TOKEN
 
 
-class PluginLogTests(AIPluginTestCase):
-    async def test_failed_download_is_reported_without_the_token(self):
-        for command in ["openai"]:
-            with self.subTest(command=command), self.assertLogs("whaleyeah.plugins", "WARNING") as logs:
-                [reply] = await self.ask(command, photo=True)
-                for text in [reply, "\n".join(logs.output)]:
-                    self.assertIn("404", text)
-                    self.assertIn("photos/file_1.jpg", text)
-                    self.assertNotIn("fake-secret", text)
-
-    async def test_failed_answer_is_reported_without_the_token(self):
-        with self.assertLogs("whaleyeah.plugins", "WARNING") as logs:
-            await self.ask("openai", RuntimeError(f"no answer {FILE_URL}"))
-        self.assertIn("no answer", logs.output[0])
-        self.assertNotIn("fake-secret", logs.output[0])
-        self.assertNotIn("fake-secret", self.reply_rich.await_args.kwargs["markdown"])
-
-    async def test_failed_reply_is_reported_without_the_token(self):
-        self.reply_rich.side_effect = RuntimeError("bad markdown")
-        for command in ["openai"]:
-            with self.subTest(command=command), self.assertLogs("whaleyeah.plugins", "WARNING") as logs:
-                reply_text = AsyncMock(side_effect=[RuntimeError(f"no reply {FILE_URL}"), None])
-                replies = await self.ask(command, reply_text=reply_text)
-                for text in [replies[-1], "\n".join(logs.output)]:
-                    self.assertIn("no reply", text)
-                    self.assertNotIn("fake-secret", text)
+FILE_URL = f"https://api.telegram.org/file/bot{TOKEN}/photos/file_1.jpg"
 
 
 class ContentLogTests(BotTestCase):
