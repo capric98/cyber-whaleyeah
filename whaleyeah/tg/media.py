@@ -124,7 +124,7 @@ async def extract_media(
                 if file_size and file_size > max_attach_size:
                     raise AttachmentTooLargeError(f"附件超出 {format_size(max_attach_size, binary=True)} 大小限制！")
 
-                file_name = getattr(attachment, "file_name", f"{atype}")
+                file_name = getattr(attachment, "file_name", None) or atype
                 mime_type = getattr(attachment, "mime_type", None) or mimetypes.guess_type(file_name)[0] or "application/octet-stream"
 
                 try:
