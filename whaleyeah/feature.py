@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from telegram import Bot
 
+from .tg.access import Administrators
 from .tg.delivery import Delivery
 
 
@@ -13,3 +14,4 @@ class Services:
 
     bot: Bot
     delivery: Delivery
+    administrators: Administrators

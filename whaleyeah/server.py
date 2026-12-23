@@ -12,6 +12,7 @@ from .config import Redactor, Settings, WebhookSettings, load_settings, set_up_l
 from .iwaku import iwaku_history_handler, iwaku_inline_handler, iwaku_locate_handler, iwaku_plugins_copy
 from .database import init_database, init_database_indexes
 from .feature import Services
+from .tg.access import Administrators
 from .tg.delivery import Delivery
 
 
@@ -55,7 +56,7 @@ def serve_config(config: PathLike) -> None:
         build()
     )
 
-    services = Services(bot=app.bot, delivery=Delivery(app.bot))
+    services = Services(bot=app.bot, delivery=Delivery(app.bot), administrators=Administrators(app.bot))
 
     app.add_handler(CommandHandler("start", hello_world))
     app.add_handler(CommandHandler("help", _helper))

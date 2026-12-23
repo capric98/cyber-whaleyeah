@@ -17,7 +17,6 @@ from telegram.ext import CommandHandler, ContextTypes
 from whaleyeah.config import remove_credentials
 from whaleyeah.feature import Services
 from whaleyeah.plugins.usage_hint import reply_usage_hint
-from whaleyeah.tg.access import AdminWhitelist
 from whaleyeah.tg.delivery import GIVE_UP_ERRORS, ReplyUndeliverable
 from whaleyeah.tg.drafts import RichDraftStream
 from whaleyeah.tg.media import extract_media, AttachmentTooLargeError, AttachmentDownloadError
@@ -136,7 +135,8 @@ class OpenAICompatibleBot:
         self.memory: dict[str, list[Any]] = {}
         self.mem_queue: list[None | str] = [None] * int(config.get("memory_size", 10))
 
-        self.whitelist = AdminWhitelist(config.get("whitelist_chat", []))
+        self.administrators = services.administrators
+        self.whitelist_chat = tuple(config.get("whitelist_chat", []))
 
         self.max_attach_size = parse_size(config.get("max_attachment_size", "10MiB"))
         self.enable_vision = bool(
@@ -320,7 +320,7 @@ class OpenAICompatibleBot:
         if not command:
             return
 
-        if not await self.whitelist.allows(update):
+        if not await self.administrators.include(update.effective_user, self.whitelist_chat):
             return
 
         reply_target = msg.reply_to_message if msg.reply_to_message else msg

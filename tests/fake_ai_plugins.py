@@ -11,6 +11,7 @@ from fake_telegram import TOKEN
 from whaleyeah.feature import Services
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
+from whaleyeah.tg.access import Administrators
 from whaleyeah.tg.delivery import Delivery
 
 
@@ -58,7 +59,7 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
         telegram = SimpleNamespace(
             name="@whale", token=TOKEN, get_chat_administrators=AsyncMock(return_value=administrators),
         )
-        services = Services(bot=telegram, delivery=Delivery(telegram))
+        services = Services(bot=telegram, delivery=Delivery(telegram), administrators=Administrators(telegram))
         config = {"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]}
         if command == "openai":
             with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):

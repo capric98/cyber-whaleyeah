@@ -13,7 +13,6 @@ from humanfriendly import parse_size
 from whaleyeah.feature import Services
 from whaleyeah.plugins.openai_compatible import xgg_pb_link, remove_credentials
 from whaleyeah.plugins.usage_hint import reply_usage_hint
-from whaleyeah.tg.access import AdminWhitelist
 from whaleyeah.tg.delivery import GIVE_UP_ERRORS, ReplyUndeliverable
 from whaleyeah.tg.drafts import RichDraftStream
 from whaleyeah.tg.media import extract_media, AttachmentTooLargeError, AttachmentDownloadError
@@ -39,7 +38,8 @@ class GeminiBot:
         self.memory    = {}
         self.mem_queue: list[None|str] = [None] * int(config.get("memory_size", 10))
 
-        self.whitelist = AdminWhitelist(config.get("whitelist_chat", []))
+        self.administrators = services.administrators
+        self.whitelist_chat = tuple(config.get("whitelist_chat", []))
 
         self.max_attach_size = parse_size(config.get("max_attachment_size", "10MiB"))
 
@@ -130,7 +130,7 @@ class GeminiBot:
             command = command.split("@", maxsplit=1)[0]
 
 
-            if not await gemini.whitelist.allows(update):
+            if not await gemini.administrators.include(update.effective_user, gemini.whitelist_chat):
                 return
 
             reply_target   = msg.reply_to_message if msg.reply_to_message else msg

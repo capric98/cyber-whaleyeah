@@ -10,6 +10,7 @@ from telegram.error import BadRequest, Forbidden, TimedOut
 from fake_telegram import flood
 from whaleyeah.feature import Services
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
+from whaleyeah.tg.access import Administrators
 from whaleyeah.tg.delivery import Delivery
 
 
@@ -23,7 +24,7 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
         with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):
             self.bot = OpenAICompatibleBot(
                 {"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]},
-                Services(bot=telegram, delivery=self.delivery),
+                Services(bot=telegram, delivery=self.delivery, administrators=Administrators(telegram)),
             )
         self.bot._build_message_from_tg_message = AsyncMock(return_value={"role": "user", "content": "hi"})
 
