@@ -213,7 +213,11 @@ def remove_credentials(content: str, credentials: Iterable[str]) -> str:
 
 
 class Redactor:
-    """Replaces secrets with stars. Every error text that goes to a chat has to pass through it; the log does so itself."""
+    """Replaces secrets with stars. Every error text that goes to a chat has to pass through it; the log does so itself.
+
+    It knows what is declared as ``SecretStr``, passwords in addresses, and options with a name such as "Authorization",
+    which a feature may pass on without a look at them.
+    """
 
     def __init__(self, settings: Settings, features: Iterable[SettingsModel] = ()) -> None:
         token = settings.token.get_secret_value()
@@ -235,6 +239,9 @@ class Redactor:
         return remove_credentials(str(text), self._secrets)
 
 
+_SECRET_OPTION = re.compile(r"authorization|api.?key|token|secret|password|cookie|credential", re.IGNORECASE)
+
+
 def _passwords(address: str) -> list[str]:
     try:
         password = urlsplit(address).password or ""
@@ -247,10 +254,16 @@ def _secrets(value: object) -> Iterator[str]:
     match value:
         case SecretStr():
             yield value.get_secret_value()
+        case str() if "://" in value:
+            yield from _passwords(value)
         case BaseModel():
             yield from _secrets(dict(value))
         case dict():
-            yield from _secrets(list(value.values()))
+            for option, item in value.items():
+                if isinstance(item, str) and _SECRET_OPTION.search(option):
+                    # Shorter words, such as "Bearer", are no secrets and occur elsewhere.
+                    yield from (word for word in item.split() if len(word) > 6)
+                yield from _secrets(item)
         case list() | tuple():
             for item in value:
                 yield from _secrets(item)

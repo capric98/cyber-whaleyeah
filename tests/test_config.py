@@ -6,7 +6,7 @@ import json
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated
+from typing import Annotated, Any
 import unittest
 from unittest.mock import patch
 
@@ -242,6 +242,11 @@ class SecretSettings(FeatureSettings):
     headers: dict[str, SecretStr] = {}
 
 
+class PassingSettings(FeatureSettings):
+    address: str
+    options: dict[str, Any]
+
+
 class RedactorTests(ConfigTestCase):
     def test_token_behind_the_colon(self):
         self.assertEqual(Redactor(self.load()[0])("bot123456:fake-secret/x"), "bot123456:***********/x")
@@ -285,6 +290,17 @@ class RedactorTests(ConfigTestCase):
         ]:
             with self.subTest(address):
                 self.assertRegex(redact(f"no answer from {address} yet"), r"^no answer from https://x\.y/(\?key=)?\*+ yet$")
+
+    def test_secrets_in_options_that_are_passed_on(self):
+        redact = Redactor(self.load()[0], [PassingSettings(address="https://me:swordfish@host/", options={
+            "extra_headers": {"Authorization": "Bearer abc-123", "X-Api-Key": "def-456", "X-Title": "whale-bot"},
+            "tools": [{"server": "https://host/", "access_token": "ghi-789"}],
+            "max_tokens": 1000, "api_key": "short",
+        })])
+        self.assertEqual(
+            redact("Bearer abc-123, def-456, whale-bot, host, me:swordfish, ghi-789, 1000, short"),
+            "Bearer *******, *******, whale-bot, host, me:*********, *******, 1000, short",
+        )
 
     def test_text_of_an_exception(self):
         self.assertEqual(Redactor(self.load()[0])(ValueError("fake-secret 7")), "*********** 7")
