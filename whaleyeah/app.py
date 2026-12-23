@@ -14,7 +14,6 @@ from telegram.error import TelegramError
 from telegram.ext import Application, Updater
 
 from .config import Redactor, Settings, WebhookSettings
-from .database import init_database, init_database_indexes
 from .feature import Entry, Services
 from .storage.database import Database
 from .storage.status import NotReady, check_address, check_status
@@ -38,12 +37,6 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
 
     async with AsyncExitStack() as resources:  # closes in reverse order, also if the start fails
         database = await open_database(settings.database.uri.get_secret_value(), resources)
-        init_database({
-            "uri": settings.database.uri.get_secret_value(),
-            "db_name": settings.database.db_name,
-            "IWAKU_GROUP_ID": settings.database.group_id,
-        })
-        await init_database_indexes()
         http = await resources.enter_async_context(httpx.AsyncClient())
         application = build_application(settings)
         resources.push_async_callback(application.bot.shutdown)  # PTB forgets it if Telegram rejects the token

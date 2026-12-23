@@ -1,4 +1,4 @@
-"""The whole bot, with a fake Telegram, a fake MongoDB and fake websites instead of the network."""
+"""The whole bot, with a fake Telegram, a history in memory and fake websites instead of the network."""
 
 import asyncio
 import io
@@ -6,17 +6,17 @@ import itertools
 import logging
 import signal
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 import httpx
 import httpx2
 
-from fake_database import FakeHistory
+from fake_history import FakeStore
 from fake_server import built_applications, configured, without_postgres
 from fake_telegram import ADMIN, FakeTelegram, message
 from whaleyeah import app
 from whaleyeah.__main__ import prepare
-from whaleyeah.database import mob
+from whaleyeah.features import history
 from whaleyeah.tg import delivery
 
 
@@ -26,7 +26,6 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.telegram = FakeTelegram()
         self.telegram.results["getChatAdministrators"] = [{"status": "creator", "user": ADMIN, "is_anonymous": False}]
-        self.history = FakeHistory()
         self.websites = {}  # by host name, functions that answer a request
         self.log = io.StringIO()
         self.errors = []
@@ -35,12 +34,8 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(lambda: self.assertNotRegex(self.log.getvalue(), r"\[(ERROR|CRITICAL)\]"))
         self.addCleanup(lambda: self.assertEqual(self.errors, []))  # also those after the last update
 
-        mongo = Mock()
-        mongo.get_database("whaleyeah").get_collection = {"history": self.history, "tokens": Mock()}.__getitem__
+        self.set_up_history()
         for patcher in [
-            without_postgres(),
-            patch("whaleyeah.database.AsyncIOMotorClient", return_value=mongo),
-            patch.dict(mob.__dict__),
             patch.object(delivery, "_CHAT_MESSAGE_GAP", 0.0),
             patch.object(delivery, "_GROUP_MESSAGE_GAP", 0.0),
         ]:
@@ -55,6 +50,21 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
             self.enterContext(
                 patch.object(library.AsyncHTTPTransport, "handle_async_request", transport.handle_async_request),
             )
+
+    # The tests in integration/ replace these three methods.
+
+    def set_up_history(self):
+        self.history = FakeStore()
+        self.enterContext(without_postgres())
+        self.enterContext(patch.object(history, "HistoryStore", lambda database: self.history))
+
+    async def save(self, *versions):
+        """Add messages to the history without the bot."""
+        await self.history.save(versions)
+
+    def stored(self):
+        """Return the versions of messages in the history by chat and message id."""
+        return [version for _, version in sorted(self.history.versions.items())]
 
     async def start_bot(self, **settings):
         """Start the bot, and wait until it asks Telegram for updates. It stops after the test."""
@@ -110,9 +120,9 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         await self.receive(kind, message(text, **fields))
         return self.telegram.sent("sendMessage")
 
-    async def search(self, words, user=ADMIN):
+    async def search(self, words, user=ADMIN, *, offset=""):
         """Let the bot handle an inline query, and return the results that it offers, or None without an answer."""
-        await self.receive("inline_query", {"id": "1", "from": user, "query": words, "offset": ""})
+        await self.receive("inline_query", {"id": "1", "from": user, "query": words, "offset": offset})
         answers = self.telegram.sent("answerInlineQuery")
         self.assertLessEqual(len(answers), 1)
         return answers[0]["results"] if answers else None

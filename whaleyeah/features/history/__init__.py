@@ -1,25 +1,20 @@
-"""Records the messages of the group, lets its administrators search them, and quotes the message that they pick."""
-
-import asyncio
-import logging
-
-import jieba
+"""Records the messages of the configured chats, lets their administrators search them, and quotes the one that they pick."""
 
 from ...config import FeatureSettings
 from ...feature import Feature, Services
 from .portal import create_portal
 from .recorder import create_recorder
 from .search import create_search
+from .store import HistoryStore
 
 
 class Settings(FeatureSettings):
-    pass
+    chats: tuple[int, ...]
 
 
 async def create(settings: Settings, services: Services) -> Feature:
-    jieba.setLogLevel(logging.INFO)
-    await asyncio.to_thread(jieba.initialize)  # loads the dictionary, which otherwise delays the first message
+    store = HistoryStore(services.database)
     return Feature(
-        handlers=(create_portal(services), create_search(services.administrators)),
-        observers=(create_recorder(services.commands),),
+        handlers=(create_portal(services, settings.chats), create_search(store, settings.chats, services.administrators)),
+        observers=(create_recorder(store, settings.chats, services.commands),),
     )

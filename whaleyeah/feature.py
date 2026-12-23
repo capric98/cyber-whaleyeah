@@ -111,7 +111,7 @@ def read_entries(settings: Settings) -> tuple[list[Entry], list[str]]:
     entries = [
         _built_in("basics"),
         *(_read_plugin(name, values, complaints) for name, values in settings.plugins.items()),
-        _built_in("history", listed_as="iwaku"),
+        _built_in("history", listed_as="iwaku", chats=(settings.database.group_id,)),
         _built_in("megaphone"),
         *(_read_job(name, values, complaints) for name, values in settings.jobs.items()),
     ]
@@ -125,10 +125,10 @@ def read_entries(settings: Settings) -> tuple[list[Entry], list[str]]:
     return entries, complaints
 
 
-def _built_in(name: str, *, listed_as: str | None = None) -> Entry:
-    """A feature that is always enabled and needs no settings."""
+def _built_in(name: str, *, listed_as: str | None = None, **settings: Any) -> Entry:
+    """A feature that is always enabled."""
     module = import_module(f".features.{name}", __package__)
-    return Entry(key=name, module=module, settings=module.Settings(), listed_as=listed_as)
+    return Entry(key=name, module=module, settings=module.Settings(**settings), listed_as=listed_as)
 
 
 def _read_plugin(name: str, values: Any, complaints: list[str]) -> Entry | None:

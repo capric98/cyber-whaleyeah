@@ -14,16 +14,6 @@ from whaleyeah.storage.database import Database
 from whaleyeah.storage.status import NotReady
 
 
-class DatabaseStartTests(BotTestCase):
-    async def test_words_are_indexed(self):
-        await self.start_bot()
-        self.assertEqual(self.history.indexes, ["tokens"])
-
-    async def test_former_option_use_text_search_is_ignored(self):
-        await self.start_bot(database={"use_text_search": True})
-        self.assertEqual(self.history.indexes, ["tokens"])
-
-
 class RefusedStartTests(BotTestCase):
     """Run the whole program. These tests are no coroutines, because the program starts an event loop itself."""
 

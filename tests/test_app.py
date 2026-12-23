@@ -168,14 +168,14 @@ class RunningTests(BotTestCase):
     async def test_accepted_update_is_finished_before_the_bot_stops(self):
         await self.start_bot()
         storing, finish = asyncio.Event(), asyncio.Event()
-        insert = self.history.insert_one
+        save = self.history.save
 
-        async def insert_slowly(document):
+        async def save_slowly(versions):
             storing.set()
             await finish.wait()
-            await insert(document)
+            await save(versions)
 
-        with patch.object(self.history, "insert_one", insert_slowly):
+        with patch.object(self.history, "save", save_slowly):
             async with asyncio.timeout(5):
                 self.queue("message", message("hello"))
                 await storing.wait()
@@ -187,7 +187,7 @@ class RunningTests(BotTestCase):
             finish.set()
             async with asyncio.timeout(5):
                 await self.running
-        self.assertEqual([document["text"] for document in self.history.documents], ["hello"])
+        self.assertEqual([version.text for version in self.stored()], ["hello"])
         self.assertEqual(self.telegram.updates, [])  # Telegram would send them again.
 
     async def test_no_job_begins_while_the_bot_stops(self):
@@ -205,14 +205,14 @@ class RunningTests(BotTestCase):
                     stop_the_bot()  # The next run is due while the bot stops.
             return Feature(job=work)
 
-        async def insert_slowly(document):
+        async def save_slowly(versions):
             busy.set()
             await finish.wait()
 
         with known_feature("clock", create, settings=FeatureSettings, registry=JOBS):
             await self.start_bot(jobs={"clock": {"type": "repeating", "interval": 0.05, "first": 0.01}})
         self.telegram.on_poll = stall
-        with patch.object(self.history, "insert_one", insert_slowly):
+        with patch.object(self.history, "save", save_slowly):
             async with asyncio.timeout(5):
                 self.queue("message", message("hello"))
                 await busy.wait()
@@ -271,7 +271,7 @@ class FeatureTests(BotTestCase):
         self.assertEqual(handled, ["hello"])
         self.assertEqual(observed, ["/start", "/echo", "hello"])
         self.assertEqual(observed_too, observed)
-        self.assertEqual([document["text"] for document in self.history.documents], ["hello"])  # another observer
+        self.assertEqual([version.text for version in self.stored()], ["hello"])  # another observer
 
     async def test_feature_that_fails_is_disabled(self):
         closed = AsyncMock()

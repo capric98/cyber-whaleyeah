@@ -202,7 +202,7 @@ class WholeBotTests(BotTestCase):
             "answer passed on to api.openai.com/v1/responses", "answer passed on to api.openai.com/v1/chat/completions",
             "answer passed on to generativelanguage.googleapis.com/v1beta/interactions",
         })
-        self.assertGreater(len(self.history.documents), 0)
+        self.assertGreater(len(self.stored()), 0)
 
     async def test_every_kind_of_update_with_the_debug_plugins(self):
         await self.send_everything(PLUGIN_SETTINGS | DEBUG_PLUGINS)

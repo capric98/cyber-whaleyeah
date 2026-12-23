@@ -6,9 +6,10 @@ from contextlib import asynccontextmanager
 import logging
 import math
 from pathlib import Path
+from traceback import extract_tb
 from typing import Self
 
-from psycopg import AsyncConnection, ProgrammingError
+from psycopg import AsyncConnection, Error, OperationalError, ProgrammingError
 from psycopg.conninfo import make_conninfo
 from psycopg_pool import AsyncConnectionPool, PoolTimeout
 
@@ -105,6 +106,21 @@ class Database:
             # pauses in between, so let it look at all of them now.
             await self._pool.check()
             raise
+
+
+def describe(error: Exception) -> str:
+    """Say in a log line what went wrong, without the text of the error, which may quote a message or a query.
+
+    Only the text about a connection that is missing or broken cannot quote anything, and it is the only one with a reason.
+    PostgreSQL gives all other errors a code. Of anything else, the line tells the place in the program.
+    """
+    name = type(error).__name__
+    if isinstance(error, Error) and error.sqlstate:
+        return f"{name} ({error.sqlstate})"
+    if isinstance(error, OperationalError):
+        return f"{name}: {" ".join(str(error).split())}"
+    place = extract_tb(error.__traceback__)[-1]
+    return f"{name} in {place.filename}, line {place.lineno}"
 
 
 async def _apply_missing_migrations(connection: AsyncConnection) -> None:

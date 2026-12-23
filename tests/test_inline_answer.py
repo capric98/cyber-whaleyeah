@@ -18,9 +18,9 @@ class InlineAnswerTests(BotTestCase):
         self.assertEqual(answer["cache_time"], 0)
 
     async def test_others_get_no_answer(self):
-        with patch.object(self.history, "find") as find:
+        with patch.object(self.history, "search") as search:
             self.assertIsNone(await self.search("天气", MEMBER))
-        find.assert_not_called()
+        search.assert_not_called()
 
 
 if __name__ == "__main__":

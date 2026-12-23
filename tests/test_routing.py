@@ -65,10 +65,10 @@ class RoutingTests(BotTestCase):
             with self.subTest(caption=caption):
                 [reply] = await self.send(caption=caption, **PHOTO)
                 self.assertEqual(reply["text"], "食用方式：/openai@whale_bot 你好")
-        self.assertEqual(self.history.documents, [])
+        self.assertEqual(self.stored(), [])
 
         self.assertEqual(await self.send(caption="/unknown", **PHOTO), [])
-        self.assertEqual(len(self.history.documents), 1)
+        self.assertEqual(len(self.stored()), 1)
 
     async def test_edited_ai_command_is_refused(self):
         await self.start_bot(plugins={"openai": OPENAI})
@@ -95,7 +95,7 @@ class RoutingTests(BotTestCase):
     async def test_debug_plugins_answer_before_the_history(self):
         await self.start_bot(plugins={"chatterbox": {}, "inlineexample": {}})
         details, greeting = await self.send("hi", message_id=7)
-        self.assertEqual([document["text"] for document in self.history.documents], ["hi"])
+        self.assertEqual([version.text for version in self.stored()], ["hi"])
         for detail in [f"chat_id = {GROUP["id"]}", "msg_id = 7", "from_user = 42", "content = hi"]:
             self.assertIn(detail, shown(details))
         self.assertEqual(greeting["chat_id"], GROUP["id"])
@@ -111,11 +111,11 @@ class RoutingTests(BotTestCase):
         await self.start_bot()
         recording, finish = asyncio.Event(), asyncio.Event()
 
-        async def insert_slowly(document):
+        async def save_slowly(versions):
             recording.set()
             await finish.wait()
 
-        with patch.object(self.history, "insert_one", insert_slowly):
+        with patch.object(self.history, "save", save_slowly):
             try:
                 async with asyncio.timeout(5):
                     self.queue("message", message("hello"))

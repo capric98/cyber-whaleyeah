@@ -10,11 +10,10 @@ from unittest.mock import patch
 
 import jieba
 
-from fake_bot import BotTestCase
 from fake_export import GROUP_ID, exported
 from fake_server import configured
 from fake_telegram import FakeTelegram
-from legacy.fake_mongodb import ADDRESS, FakeMongoDB, old_import, recorded
+from legacy.fake_mongodb import ADDRESS, old_import, recorded
 from legacy.move import MoveTestCase
 from whaleyeah.features.history.store import HistoryStore
 from whaleyeah.features.history.words import trim_tokens
@@ -179,18 +178,3 @@ class CompareTests(MoveTestCase):
         self.assertIn(f"The report is in {report}. It contains messages", output)
         self.assertEqual(report.stat().st_mode & 0o777, 0o600)
         self.assertIn("both: 1 of", report.read_text())
-
-
-class SameSearchTests(BotTestCase):
-    async def test_the_old_search_is_that_of_the_bot(self):
-        await self.start_bot()
-        asked, find = [], self.history.find
-        self.history.find = lambda query: asked.append(query) or find(query)
-        await self.search("docker 重启天气")
-
-        mongodb = FakeMongoDB()
-        mongodb.insert(old_import(1, "x"))
-        with mongodb.installed():
-            async with old_history(ADDRESS, "whaleyeah") as source:
-                await source.search([GROUP_ID], ["docker", "重启", "天气"], 5)
-        self.assertEqual(asked, mongodb.queries * 2)  # once for the number, and once for the documents

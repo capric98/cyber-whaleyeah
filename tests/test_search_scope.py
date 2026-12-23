@@ -1,69 +1,22 @@
-"""Search recorded and imported messages in a fake history."""
+"""Check whose messages a search finds."""
 
 import unittest
 from unittest.mock import patch
 
-from database import recover
 from fake_bot import BotTestCase
-from fake_telegram import MEMBER
+from fake_telegram import GROUP, MEMBER
+from test_search import imported
 from whaleyeah.database import init_database, mob
 
 
-# (Bot API id, id in a Telegram Desktop export)
-GROUPS = [
-    (-1001145141919, 1145141919),
-    (-1001145141919810, 1000145141919810),  # not always "-100" and ten digits
-    (-1000000000005, 5),
-    (-4012345678, 4012345678),  # basic group
-]
-
-
 class SearchScopeTests(BotTestCase):
-    async def asyncSetUp(self):
+    async def test_only_the_configured_chat_is_searched(self):
         await self.start_bot()
-
-    async def record(self, message_id, chat_id, user_id, text, kind="message"):
-        chat = {"id": chat_id, "type": "private" if chat_id > 0 else "supergroup"}
-        await self.send(text, kind=kind, message_id=message_id, chat=chat, sender={**MEMBER, "id": user_id})
-
-    def import_message(self, message_id, exported_id, user_id, text):
-        self.history.documents.append(recover.history_document({
-            "id": message_id, "type": "message", "date_unixtime": "1577836800",
-            "from": "张三", "from_id": f"user{user_id}", "text": text,
-        }, exported_id))
-
-    async def find(self, words):
-        info, *found = await self.search(words)
-        return info["title"], {result["title"] for result in found}
-
-    async def test_only_the_configured_group_is_searched(self):
-        for group_id, exported_id in GROUPS:
-            self.history.documents.clear()
-            await self.record(1, group_id, 42, "今天天气很好 in the group")
-            self.import_message(2, exported_id, 42, "今天天气很好 imported")
-            # The exported id can also be the id of a user, even of a member.
-            await self.record(3, group_id, exported_id, "今天天气很好 by that member")
-            self.import_message(4, exported_id, exported_id, "今天天气很好 by that member, imported")
-            await self.record(5, exported_id, exported_id, "今天天气很好 in a private chat with that user")
-            # A connected business account wrote to that user.
-            await self.record(
-                6, exported_id, 44, '今天天气很好 in a private chat {"type": "message"}', kind="business_message",
-            )
-            await self.record(7, 43, 43, "今天天气很好 in another private chat")
-            await self.record(8, -1009999999999, 42, "今天天气很好 in another group")
-            self.assertEqual(len(self.history.documents), 8)
-
-            with self.subTest(group_id=group_id), patch.dict(mob.__dict__, {"_GROUP_ID": group_id}):
-                info, found = await self.find("天气")
-                self.assertEqual(found, {
-                    "今天天气很好 in the group", "今天天气很好 imported",
-                    "今天天气很好 by that member", "今天天气很好 by that member, imported",
-                })
-                self.assertIn("Find 4 records", info)
-
-                info, found = await self.find("private")
-                self.assertEqual(found, set())
-                self.assertIn("Find 0 records", info)
+        for number, chat_id in enumerate([GROUP["id"], -1009999999999, 1145141919, MEMBER["id"], -4012345678], 1):
+            await self.save(imported(number, f"天气 {number}", chat_id=chat_id))  # which may have been configured before
+        info, *found = await self.search("天气")
+        self.assertRegex(info["title"], "^找到 1 条消息，")
+        self.assertEqual([result["title"] for result in found], ["天气 1"])
 
 
 class GroupIdTests(unittest.TestCase):

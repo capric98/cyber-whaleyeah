@@ -40,7 +40,7 @@ class MegaphoneTests(BotTestCase):
                     [sent] = await self.send(text, message_id=9, chat=chat, **reply)
                     self.assertEqual((sent["chat_id"], shown(sent)), (chat["id"], line))
                     self.assertEqual(self.telegram.sent("deleteMessage"), [{"chat_id": chat["id"], "message_id": 9}])
-        self.assertEqual(self.history.documents, [])
+        self.assertEqual(self.stored(), [])
 
     async def test_other_messages_stay(self):
         for text in ["/pat", "/pat 一下", "/tmp/log 满了", "拍 一下", "你好 /拍"]:

@@ -95,7 +95,6 @@ def start_server(
         configured(telegram or FakeTelegram(), log, **settings) as path,
         built_applications() as applications,
         without_postgres(check_status),
-        patch.object(app, "init_database"),
         patch.object(Updater, "start_polling", receive),
         patch.object(Updater, "start_webhook", receive),
     ):
