@@ -10,8 +10,8 @@ A Telegram bot built on python-telegram-bot (PTB), with plugins, scheduled jobs 
 
 ## Code
 
-- Use modern Python 3.14+ syntax, such as `X | None`, `def f[T](...)`, `type` aliases and `match`. Do not add `from __future__ import annotations` or support for older versions.
-- Do not block the event loop. Use async clients for I/O and `asyncio.to_thread` for CPU-bound work.
+- Use modern Python 3.15+ syntax and built-ins, such as `X | None`, `def f[T](...)`, `type` aliases, `match`, `lazy import`, unpacking in comprehensions (`[*row for row in rows]`), `frozendict` and `sentinel`. Do not add `from __future__ import annotations` or support for older versions.
+- Do not block the event loop. Use async clients for I/O and `asyncio.to_thread` for CPU-bound work. A `lazy import` loads the module at its first use, so make sure that slow modules are loaded before the bot receives updates.
 - Write bot replies in Chinese, and code, comments, docs and commits in English.
 
 ## Dependencies
