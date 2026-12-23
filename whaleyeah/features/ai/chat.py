@@ -21,14 +21,15 @@ from telegram.constants import MessageLimit
 
 from ...config import ChatIds, CommandName, FeatureSettings, Size
 from ...feature import Feature, Services
+from ...storage.database import describe
 from ...tg.commands import Call, Command
 from ...tg.delivery import GIVE_UP_ERRORS, ReplyUndeliverable
 from ...tg.drafts import RichDraftStream
 from ...tg.media import AttachmentError, File, download, find_file
 from ...tg.rich_text import RICH_MESSAGE_MAX_LENGTH, extract_message_text, reply_rich_message
 from . import paste
-from .memory import Memory
-from .provider import Answer, Json, Prompt, Provider, TextDelta, TextSnapshot
+from .provider import Answer, Json, Prompt, Provider, TextDelta, TextSnapshot, service_of
+from .store import ConversationStore
 
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,10 @@ class _Chat:
         self._services = services
         self._delivery = services.delivery
         self._provider = provider
-        self._memory = Memory(settings.memory_size)
+        self._conversations = ConversationStore(
+            services.database,
+            commands=settings.command_names, service=service_of(provider), size=settings.memory_size,
+        )
 
     async def answer(self, call: Call) -> None:
         if call.edited:
@@ -89,7 +93,7 @@ class _Chat:
         if not self._delivery.can_answer(target.chat_id):
             return
 
-        turns = [*await self._turns_before(call.message), self._user_turn(call.text, call.message)]
+        turns = [*await self._turns_before(call), self._user_turn(call.text, call.message)]
         try:
             items = await self._translate(turns)
         except AttachmentError as error:
@@ -100,7 +104,7 @@ class _Chat:
             return
         text, answer = result
         try:
-            await self._deliver(target, call.text, text, answer, turns)
+            await self._deliver(call, target, text, answer, turns)
         except GIVE_UP_ERRORS as error:
             # Flood control, or the chat cannot be reached: an error report would not help.
             logger.error(f"gave up replying: {error}")
@@ -118,12 +122,15 @@ class _Chat:
         if hint is not None:
             self._services.job_queue.run_once(lambda _: self._delivery.delete(hint), when=USAGE_HINT_SECONDS)
 
-    async def _turns_before(self, message: Message) -> Sequence[Json]:
+    async def _turns_before(self, call: Call) -> Sequence[Json]:
         """Return the conversation that a command continues, or quote the message to which it replies."""
-        if (replied := message.reply_to_message) is None:
+        if (replied := call.message.reply_to_message) is None:
             return ()
-        if (turns := await self._memory.load(replied.chat_id, replied.id)) is not None:
-            return turns
+        try:
+            if (turns := await self._conversations.load(replied.chat_id, replied.id)) is not None:
+                return turns
+        except Exception as error:
+            logger.warning(f"/{call.command}: could not load a conversation, quoting the message: {describe(error)}")
         turn = self._user_turn(extract_message_text(replied), replied)
         return [turn] if turn["text"] or turn["files"] else ()
 
@@ -201,15 +208,20 @@ class _Chat:
         return None if drafts.undeliverable else (text.strip(), answer)
 
     async def _deliver(
-        self, target: Message, title: str, text: str, answer: Answer | None, turns: Sequence[Json],
+        self, call: Call, target: Message, text: str, answer: Answer | None, turns: Sequence[Json],
     ) -> None:
         """Send the text and the picture. A complete answer is remembered as soon as the first message is out."""
         async def remember(message: Message) -> None:
-            if answer is not None:
-                await self._memory.save(message.chat_id, message.id, [*turns, {"items": answer.items}])
+            if answer is None:
+                return
+            try:
+                await self._conversations.save(message.chat_id, message.id, [*turns, {"items": answer.items}])
+            except Exception as error:
+                # The user has the answer already, and a picture may still follow.
+                logger.warning(f"/{call.command}: could not remember an answer: {describe(error)}")
 
         if text:
-            await remember(await self._send_text(target, title, text))
+            await remember(await self._send_text(target, call.text, text))
         if answer is not None and answer.picture:
             message = await self._delivery.send(target.chat_id, lambda: target.reply_photo(answer.picture))
             if not text:

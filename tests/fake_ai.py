@@ -3,7 +3,7 @@
 import asyncio
 import base64
 from collections.abc import Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 import json
 import re
@@ -12,8 +12,10 @@ from unittest.mock import patch
 
 import httpx
 import httpx2
+from psycopg import OperationalError
 
 from fake_bot import BotTestCase
+from fake_conversations import FakeConversations
 from fake_telegram import BOT, GROUP, TOKEN, message
 from whaleyeah.tg import drafts
 
@@ -279,6 +281,13 @@ class AITestCase(BotTestCase):
     async def start(self, **options):
         """Start the bot with a command for each service. The options are added to every entry."""
         await self.start_bot(plugins={name: service.options | options for name, service in self.services.items()})
+
+    @contextmanager
+    def without_database(self):
+        """The database is away while the block runs. The tests in integration/ replace this."""
+        error = OperationalError("the connection is closed")
+        with patch.object(FakeConversations, "load", side_effect=error), patch.object(FakeConversations, "save", side_effect=error):
+            yield
 
     async def ask(self, text=None, **fields):
         """Let the bot handle a message, and return what the chat gets: texts, and files as (name, content, type)."""

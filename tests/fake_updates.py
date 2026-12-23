@@ -52,8 +52,8 @@ REPLIES = [
     {"text": text, **reply}
     for text in ["/拍 一下", "/saucenao", "/openai 天气", "/gpt 天气", "/gemini 天气"]
     for reply in [
-        {"reply_to_message": message("an answer", message_id=ANSWER_ID, sender=BOT)},
         {"reply_to_message": message("你好", sender=MEMBER)},
+        {"reply_to_message": message("an answer", message_id=ANSWER_ID, sender=BOT)},  # which this command has just given
         {"reply_to_message": message("你好", sender=None)},
         {"reply_to_message": message("你好", **AS_CHANNEL)},
         {"reply_to_message": message(sender=NOBODY, **PHOTO)},

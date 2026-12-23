@@ -190,10 +190,14 @@ letters and digits, and run `docker compose up -d whaleyeah` to hand it to the b
 
 `./control.sh backup` saves the database as
 `data/backup/whaleyeah-<date>-<time>.dump`. The bot can keep running. The dump
-contains the whole chat history, so keep it as safe as the database. A backup that
-fails exits with an error and leaves no file. Old dumps are never deleted. This line for
-`crontab -e` makes a backup every night, and cron mails only errors. cron looks for
-`docker` only in `/usr/bin` and `/bin`; set `PATH` in the crontab if it is elsewhere:
+contains the whole chat history, the conversations with AI services, including the
+pictures that these have made, and what the jobs have announced. So keep it as safe
+as the database. A backup that fails exits with an error and leaves no file. Old
+dumps are never deleted.
+
+This line for `crontab -e` makes a backup every night, and cron mails only errors.
+cron looks for `docker` only in `/usr/bin` and `/bin`; set `PATH` in the crontab if
+it is elsewhere:
 
 ```
 30 4 * * * /path/to/cyber-whaleyeah/control.sh backup > /dev/null
@@ -424,10 +428,23 @@ life.
 A new command starts a separate conversation; replying to an answer continues the
 conversation behind it. Replies to the same answer create independent branches. If
 the bot no longer knows the answer, only the replied-to message and the current
-input are sent. The bot remembers the Telegram ids of files, not their contents,
-and downloads them again whenever the conversation goes on. The memory is in the
-bot process, so restarting the bot clears it. The oldest answers are forgotten
-first. Failed and empty answers are reported, but not remembered.
+input are sent. Of the files that users send, the bot remembers the Telegram ids,
+not the contents, and downloads them again whenever the conversation goes on.
+Failed and empty answers are reported, but not remembered.
+
+The newest `memory_size` answers of each command are stored in PostgreSQL, each
+with all prompts and answers that led to it, including the pictures that the
+service has made. So a restart ends no conversation, and backups contain them as
+well. A conversation does end if the command loses the first of its names, or if
+the address or the `api_type` of the service changes; what was said to one service
+never reaches another one by itself. Further names, another model or a new
+`api_key` change nothing. A smaller `memory_size` counts from the next answer. A
+command that is removed from the configuration leaves its conversations behind.
+This deletes those of all commands:
+
+```bash
+docker compose exec -T whaleyeah-postgres psql -U postgres -d whaleyeah -c 'TRUNCATE ai_memory'
+```
 
 An answer of more than 32768 characters goes to [shz.al](https://shz.al/), with the
 beginning of the question as its title. The bot sends the link, with which everybody

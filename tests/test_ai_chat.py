@@ -2,7 +2,6 @@
 
 import asyncio
 from datetime import UTC, datetime
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -15,7 +14,6 @@ import httpx2
 
 from fake_ai import JPEG, KEY, PHOTO, PICTURE, PNG, AITestCase, Reply
 from fake_telegram import GROUP, MEMBER, PRIVATE_CHAT, message
-from whaleyeah.features.ai.memory import Memory
 
 
 JPEG_TURN, PNG_TURN = f"image/jpeg {JPEG}", f"image/png {PNG}"
@@ -24,20 +22,7 @@ FLOOD = "Too Many Requests: retry after 100"
 BLOCKED = "Forbidden: bot was blocked by the user"
 
 
-class StoringMemory(Memory):
-    """Keeps conversations as a database would."""
-
-    async def save(self, chat_id, message_id, turns):
-        await super().save(chat_id, message_id, json.loads(json.dumps(turns)))
-
-
-class ChatTestCase(AITestCase):
-    def setUp(self):
-        super().setUp()
-        self.enterContext(patch("whaleyeah.features.ai.chat.Memory", StoringMemory))
-
-
-class AnswerTests(ChatTestCase):
+class AnswerTests(AITestCase):
     async def test_answer_streams_into_drafts_of_a_private_chat(self):
         await self.start()
         for name, service in self.services.items():
@@ -161,7 +146,7 @@ class AnswerTests(ChatTestCase):
                 self.assertRegex(self.log.getvalue(), rf"\[WARNING\][^\n]*plugins\.{name}\.command")
 
 
-class RefusalTests(ChatTestCase):
+class RefusalTests(AITestCase):
     async def test_usage_hint_disappears_after_a_while(self):
         await self.start()
         original = message("Original", sender=MEMBER)
@@ -226,7 +211,7 @@ class RefusalTests(ChatTestCase):
                 self.assertEqual(service.requests, [])
 
 
-class ConversationTests(ChatTestCase):
+class ConversationTests(AITestCase):
     async def test_replies_to_the_same_answer_are_branches(self):
         await self.start()
         for name, service in self.services.items():
@@ -292,7 +277,76 @@ class ConversationTests(ChatTestCase):
             await self.stop_bot()
 
 
-class AttachmentTests(ChatTestCase):
+class RestartTests(AITestCase):
+    async def test_conversation_goes_on_with_its_files(self):
+        await self.start()
+        answers = {}
+        for name in self.services:
+            await self.ask(caption=f"/{name} describe \0", **PHOTO)
+            answers[name] = self.delivered[-1]
+        await self.stop_bot()
+        self.telegram.files["photo.jpg"] = b"new photo"  # The bot remembers its id, not its content.
+        await self.start()
+        for name, service in self.services.items():
+            with self.subTest(name):
+                await self.ask(f"/{name} more", reply_to_message=answers[name])
+                self.assertEqual(service.turns(), [
+                    ("user", "describe \0", f"image/jpeg {b"new photo"}"), ANSWER, ("user", "more"),
+                ])
+
+    async def test_which_changes_end_a_conversation(self):
+        cases = [
+            *[(name, {}, {"model": "new", "api_key": "new-key", "command": ["new", "ask"]}, True) for name in self.services],
+            *[(name, {}, {"command": "new"}, False) for name in self.services],
+            ("chat", {"endpoint": "https://me:old@ai.example/v1"}, {"endpoint": "https://me:new@ai.example/v1/"}, True),
+            *[("chat", {"endpoint": "https://ai.example/v1"}, change, False) for change in [
+                {"endpoint": "https://ai.example/v2"}, {"endpoint": "https://other.example/v1"},
+                {"endpoint": "https://ai.example/v1", "api_type": "responses"},
+            ]],
+        ]
+        for name, before, after, goes_on in cases:
+            with self.subTest(name, before=before, after=after):
+                service = self.services[name]
+                self.websites["ai.example"] = service
+                await self.start_bot(plugins={name: service.options | {"command": "ask"} | before})
+                await self.ask("/ask hi")
+                await self.stop_bot()
+                options = service.options | {"command": "ask"} | after
+                if "api_type" in after:
+                    service = self.services["responses"]
+                self.websites["ai.example"] = self.websites["other.example"] = service
+                await self.start_bot(plugins={name: options})
+                await self.ask("/new more" if options["command"] == "new" else "/ask more", reply_to_message=self.delivered[-1])
+                await self.stop_bot()
+                before_it = [("user", "hi"), ANSWER] if goes_on else [("user", "Hello world")]
+                self.assertEqual(service.turns(), [*before_it, ("user", "more")])
+
+
+class DatabaseTests(AITestCase):
+    async def test_answers_arrive_without_a_database(self):
+        await self.start()
+        for name, service in self.services.items():
+            with self.subTest(name):
+                picture = PNG if name == "gemini" else None
+                self.log.truncate(0)
+                with self.without_database():
+                    service.replies = [Reply(picture=picture)]
+                    answers = await self.ask(f"/{name} a prompt")
+                    self.assertEqual(answers[0], "Hello world")
+                    self.assertEqual(len(answers), 2 if picture else 1)  # The picture follows the text.
+                    self.assertRegex(self.log.getvalue(), rf"\[WARNING\][^\n]*/{name}: could not remember an answer: \w+")
+                    first = next(answer for answer in reversed(self.delivered) if "text" in answer or "rich_message" in answer)
+                    self.assertEqual(await self.ask(f"/{name} more", reply_to_message=first), ["Hello world"])
+                    self.assertEqual(service.turns(), [("user", "Hello world"), ("user", "more")])
+                    self.assertRegex(self.log.getvalue(), rf"\[WARNING\][^\n]*/{name}: could not load a conversation")
+                for text in ["a prompt", "more", "Hello"]:
+                    self.assertNotIn(text, self.log.getvalue())
+                await self.ask(f"/{name} again")
+                await self.ask(f"/{name} more", reply_to_message=self.delivered[-1])
+                self.assertEqual(service.turns(), [("user", "again"), ANSWER, ("user", "more")])
+
+
+class AttachmentTests(AITestCase):
     async def test_files_are_downloaded_at_the_same_time_and_again_when_the_conversation_goes_on(self):
         await self.start()
         serve = self.serve_file
@@ -456,7 +510,7 @@ class AttachmentTests(ChatTestCase):
                 self.assertEqual(service.requests, [])
 
 
-class FailureTests(ChatTestCase):
+class FailureTests(AITestCase):
     async def assert_not_remembered(self, name, service):
         """Reply to the last message of the bot, which has to be quoted."""
         text = self.answers()[-1]
@@ -539,7 +593,7 @@ class FailureTests(ChatTestCase):
                 self.expect_error("gave up replying")
 
 
-class LongAnswerTests(ChatTestCase):
+class LongAnswerTests(AITestCase):
     def setUp(self):
         super().setUp()
         self.pastes = []
@@ -656,7 +710,7 @@ class LongAnswerTests(ChatTestCase):
             await self.stop_bot()
 
 
-class DeliveryTests(ChatTestCase):
+class DeliveryTests(AITestCase):
     async def test_flood_control_delays_the_answer(self):
         await self.start()
         for name, service in self.services.items():
@@ -740,15 +794,7 @@ class DeliveryTests(ChatTestCase):
                 self.expect_error("gave up replying")
 
 
-class ProgramTests(ChatTestCase):
-    def test_everything_is_loaded_before_the_first_prompt(self):
-        """In a process of its own, because the other tests load it as well."""
-        result = subprocess.run(
-            [sys.executable, "-m", "unittest", "first_prompt"], cwd=Path(__file__).parent, capture_output=True, text=True,
-            env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1])},
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-
+class LogTests(AITestCase):
     async def test_log_has_neither_prompts_nor_answers(self):
         await self.start_bot(log_level="debug", plugins={name: service.options for name, service in self.services.items()})
         for name, _ in self.services.items():
@@ -757,6 +803,16 @@ class ProgramTests(ChatTestCase):
                 await self.ask(f"/{name} the prompt", reply_to_message=self.delivered[-1], chat=PRIVATE_CHAT)
                 for text in ["the prompt", "the quotation", "Hello world", KEY]:
                     self.assertNotIn(text, self.log.getvalue())
+
+
+class ProgramTests(AITestCase):
+    def test_everything_is_loaded_before_the_first_prompt(self):
+        """In a process of its own, because the other tests load it as well."""
+        result = subprocess.run(
+            [sys.executable, "-m", "unittest", "first_prompt"], cwd=Path(__file__).parent, capture_output=True, text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).parents[1])},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_nothing_stays_open(self):
         clients = []

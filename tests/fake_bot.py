@@ -1,6 +1,7 @@
 """The whole bot, with a fake Telegram, a history in memory and fake websites instead of the network."""
 
 import asyncio
+from functools import partial
 import io
 import itertools
 import logging
@@ -11,6 +12,7 @@ from unittest.mock import patch
 import httpx
 import httpx2
 
+from fake_conversations import FakeConversations
 from fake_history import FakeStore
 from fake_server import built_applications, configured, without_postgres
 from fake_state import FakeState, FakeTable
@@ -18,6 +20,7 @@ from fake_telegram import ADMIN, FakeTelegram, message
 from whaleyeah import app
 from whaleyeah.__main__ import prepare
 from whaleyeah.features import bilivestalker, history, pizzint
+from whaleyeah.features.ai import chat
 from whaleyeah.tg import delivery
 
 
@@ -59,6 +62,7 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         self.states = FakeTable()
         self.enterContext(without_postgres())
         self.enterContext(patch.object(history, "HistoryStore", lambda database: self.history))
+        self.enterContext(patch.object(chat, "ConversationStore", partial(FakeConversations, {})))
         for module in [bilivestalker, pizzint]:
             self.enterContext(patch.object(module, "State", lambda database, feature: FakeState(self.states, feature)))
 
