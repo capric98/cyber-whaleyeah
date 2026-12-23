@@ -6,7 +6,6 @@ tables. How the documents and the export are read is in ``evidence``, which vers
 """
 
 import asyncio
-import json
 import math
 import re
 from collections import Counter, defaultdict
@@ -20,10 +19,11 @@ from ...storage.database import Database
 from ...storage.status import Status, only_tool, permit_start, read_status, withdraw_permission
 from ...tg.commands import NON_ASCII
 from ...tool import Ids, Problem, Progress, say
-from .evidence import OLD_IMPORT, Export, Seen, read_document, read_exported, read_update
+from .evidence import OLD_IMPORT, Export, Seen, read_document, read_exported
 from .expectation import Expectation, State, Wanted
 from .mongodb import OldHistory
-from .tables import Full, Tables, tables_at_one_moment
+from .tables import Tables, tables_at_one_moment
+from .used import UsedTables
 
 
 BATCH = 1000
@@ -56,7 +56,8 @@ async def verify(
         await sources.read_documents(source)
         failures = sources.failures(accepted, final)
         async with tables_at_one_moment(database) as tables:
-            failures += await _compare(tables, sources.expectation, used=status is Status.IN_USE, final=final)
+            used = UsedTables(commands) if status is Status.IN_USE else None
+            failures += await _compare(tables, sources.expectation, used, final=final)
             failures += await _try_searches(tables)
 
         if failures:
@@ -186,20 +187,22 @@ class _Sources:
         return failures
 
 
-async def _compare(tables: Tables, expectation: Expectation, *, used: bool, final: bool) -> list[str]:
-    """Compare every row with what is wanted, and return what is wrong. ``used`` means by the new bot."""
+async def _compare(tables: Tables, expectation: Expectation, used: UsedTables | None, *, final: bool) -> list[str]:
+    """Compare every row with what is wanted, and return what is wrong."""
     _say_expectation(expectation)
     wrong: defaultdict[str, Ids] = defaultdict(Ids)
-    since_the_copy, later = Ids(), _Later()
-    number, matching, progress = 0, 0, Progress("rows")
+    since_the_copy, number, matching, progress = Ids(), 0, 0, Progress("rows")
     async for rows in tables.rows():
         for chat, message_id, state in rows:
+            exported = expectation.is_exported(chat, message_id)
             wanted = expectation.pop(chat, message_id)
+            if exported and message_id < 0:  # Without --complete an import leaves these as one before has stored them.
+                state = state._replace(revision=0)
             if wanted and state == wanted.state:
                 matching += 1
             elif wanted and wanted.recent and not final:
                 since_the_copy.add(message_id)
-            elif not (used and later.explains(chat, message_id, state, wanted)):
+            elif not (used and used.explain(chat, message_id, state, wanted, exported=exported)):
                 for difference in _differences(state, wanted):
                     wrong[difference].add(message_id)
         number += len(rows)
@@ -209,13 +212,14 @@ async def _compare(tables: Tables, expectation: Expectation, *, used: bool, fina
             since_the_copy.add(message_id)
         else:
             wrong["are missing" if message_id > 0 else "from before the group became a supergroup are missing"].add(message_id)
-    for message_id in await later.without_proof(tables):
+    for message_id in await used.without_proof(tables) if used else ():
         wrong["do not agree with their original"].add(message_id)
 
     say(f"The tables have {number:,} messages. {matching:,} of them are exactly as they should be.")
     if since_the_copy:
         say(f"{len(since_the_copy):,} were recorded since the copy, and are missing or older in the tables: {since_the_copy}")
-    later.report()
+    if used:
+        used.report()
     return [f"{len(ids):,} messages {difference}: {ids}" for difference, ids in wrong.items()]
 
 
@@ -238,69 +242,6 @@ def _differences(state: State, wanted: Wanted | None) -> list[str]:
     if state.rank != wanted.state.rank:
         return [f"have {"an older" if state.rank < wanted.state.rank else "a newer"} version than they should"]
     return [f"have another {name}" for key, name in COLUMNS.items() if getattr(state, key) != getattr(wanted.state, key)]
-
-
-class _Later:
-    """Rows that can be right although the sources do not say so, once the new bot has used the tables.
-
-    It may have recorded a message or an edit. Its original then proves that. Or the row comes from an earlier import.
-    """
-
-    def __init__(self) -> None:
-        self._recorded, self._imported, self._names = Ids(), Ids(), Ids()
-        self._to_prove: defaultdict[int, list[int]] = defaultdict(list)  # ids by chat
-
-    def explains(self, chat: int, message_id: int, state: State, wanted: Wanted | None) -> bool:
-        if wanted and (state.rank < wanted.state.rank or state.original_rank < wanted.state.original_rank):
-            return False
-        if wanted and state.rank == wanted.state.rank and state.with_original_of(wanted.state) != wanted.state:
-            return False
-
-        if state.original != (wanted.state.original if wanted else b""):
-            self._recorded.add(message_id)
-            self._to_prove[chat].append(message_id)
-        elif wanted and state.rank == wanted.state.rank:
-            self._names.add(message_id)
-        elif state.recorded or (wanted and wanted.exported):  # without an original, or from a later export than this one
-            return False
-        else:
-            self._imported.add(message_id)
-        return True
-
-    async def without_proof(self, tables: Tables) -> list[int]:
-        """Return the messages that the new bot cannot have recorded in this way."""
-        return [
-            *[message_id for message_id in some if message_id not in proven]
-            for chat, ids in self._to_prove.items()
-            for some in batched(ids, BATCH)
-            for proven in [{row.id for row in await tables.full(chat, some) if _agrees_with_its_original(row)}]
-        ]
-
-    def report(self) -> None:
-        for ids, text in (
-            (self._recorded, "were recorded or edited after the new bot had started"),
-            (self._imported, "come from an earlier import, and this export does not have them"),
-            (self._names, "have a name of the sender from an earlier import"),
-        ):
-            if ids:
-                say(f"{len(ids):,} messages {text}: {ids}")
-
-
-def _agrees_with_its_original(row: Full) -> bool:
-    try:
-        # Without commands, because the new bot knows its own name and so decides better which commands are for it.
-        seen = read_update(json.loads(row.original), row.original, [row.chat], commands=())
-    except Exception:
-        return False
-    if not isinstance(seen, Seen) or (seen.id, seen.edited, seen.revision) != (row.id, row.original_edited, row.original_revision):
-        return False
-    if not row.recorded:  # An import has a later edit, and the original belongs to the version before.
-        return True
-    became_command = not row.text and seen.edited > -math.inf and seen.text.lstrip().startswith("/")
-    return (row.text == seen.text or became_command) and (
-        (row.edited, row.revision, row.sent, row.sender, row.kind, row.name)
-        == (seen.edited, seen.revision, seen.sent, seen.sender, seen.kind, seen.name)
-    )
 
 
 async def _try_searches(tables: Tables) -> list[str]:

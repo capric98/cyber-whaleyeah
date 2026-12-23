@@ -90,14 +90,19 @@ async def tables_at_one_moment(database: Database) -> AsyncGenerator[Tables]:
         yield Tables(connection)
 
 
-# An export does not tell the number of its import, so this is always 0 here.
+# An export does not tell the number of its import. But the last import has the highest one, so 0 means that one here, and a
+# negative number one before.
 READ_ROWS = """
-SELECT chat_id, message_id, extract(epoch FROM m.edited_at)::float8, m.recorded, CASE WHEN m.recorded THEN m.revision ELSE 0 END,
+SELECT chat_id, message_id, extract(epoch FROM m.edited_at)::float8, m.recorded,
+       CASE WHEN m.recorded THEN m.revision ELSE m.revision - last_import.revision END,
        extract(epoch FROM m.sent_at)::float8, m.sender_id, m.kind, decode(md5(m.sender_name), 'hex'), decode(md5(m.text), 'hex'),
        coalesce(extract(epoch FROM o.edited_at)::float8, '-inf'), coalesce(o.revision, -1),
        coalesce(decode(md5(o.data::text), 'hex'), '')
 FROM messages AS m
 LEFT JOIN message_originals AS o USING (chat_id, message_id)
+LEFT JOIN (
+    SELECT chat_id, max(revision) AS revision FROM messages WHERE NOT recorded GROUP BY chat_id
+) AS last_import USING (chat_id)
 """
 
 READ_FULL = """

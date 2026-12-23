@@ -363,7 +363,8 @@ class NewBotTests(VerifyTestCase):
         await self.used()
         for number, wrong in enumerate((
             {"text": "x"}, {"text": ""}, {"kind": "photo"}, {"sender_name": "x"}, {"sender_id": 5}, {"sent_at": datetime.now(UTC)},
-            {"text": "", "edited_at": 1700000000},
+            {"text": "", "edited_at": 1700000000, "original": recorded(
+                "/unknown", update_id=206, message_id=36, kind="edited_message", edit_date=1700000000)["json"]},
             {"original": "{}"}, {"original": recorded("live", update_id=208, message_id=38)["json"].replace('"message_id": 38', '"message_id": 5')}, {},
         )):
             await self.live(30 + number, "live", revision=200 + number, **wrong)
@@ -373,8 +374,8 @@ class NewBotTests(VerifyTestCase):
         await self.live(41, "without original", revision=301)
         self.query("DELETE FROM message_originals WHERE message_id = 41")
         self.assertFalse(await self.verify())
-        ids = ", ".join(map(str, range(30, 41)))
-        self.assert_reported(f"- 11 messages do not agree with their original: {ids}", "- 1 messages should not be there: 41")
+        ids = ", ".join(map(str, [*range(30, 39), 40]))
+        self.assert_reported(f"- 10 messages do not agree with their original: {ids}", "- 2 messages should not be there: 39, 41")
 
     async def test_earlier_import(self):
         """The first export had messages that have been deleted since, and other names."""
@@ -390,8 +391,8 @@ class NewBotTests(VerifyTestCase):
         await self.import_export()
         self.assertTrue(await self.verify())
         self.assert_reported(
-            "2 messages come from an earlier import, and this export does not have them: 1, 60",
-            "1 messages have a name of the sender from an earlier import: 6",
+            "2 messages come from an import before the last one: 1, 60",
+            "1 messages have a name of the sender that was stored before the last import: 6",
             "1 messages were recorded or edited after the new bot had started: 70",
         )
 
@@ -423,6 +424,80 @@ class NewBotTests(VerifyTestCase):
                 self.query("UPDATE message_originals SET edited_at = %s, revision = %s, data = %s WHERE message_id = %s", *row[5:], message_id)
         self.assertTrue(await self.verify())
 
+    async def test_rules(self):
+        """Change one row at a time in tables that are right, and that contain every kind of row the rules allow."""
+        await self.used()
+        self.mongodb.insert(recorded("recorded", update_id=50, message_id=50))
+        await self.copy()
+        self.export(exported(-3, "early"), exported(50, "deleted since", edited_unixtime="1650000000"), exported(60, "deleted since"),
+                    exported(8, "now a command"))
+        await self.import_export()
+        self.export(exported(-3, "early"), exported(4, "after the edit", edited_unixtime="1600000005"), exported(6, "only exported"),
+                    exported(70, "edited", edited_unixtime="1700000000"), exported(8, marked("/help")), exported(9, "new"))
+        await self.import_export()
+        await self.live(20, "new message", revision=100)
+        await self.live(70, "sent", revision=101)
+        self.query("DELETE FROM messages WHERE message_id = 8")
+        self.assertTrue(await self.verify(), self.report)
+        [[last_import]] = self.query("SELECT max(revision) FROM messages WHERE NOT recorded")
+
+        change = "UPDATE messages SET {} WHERE message_id = {}".format
+        insert = ("INSERT INTO messages (chat_id, message_id, sender_id, sender_name, sent_at, edited_at, recorded, revision, kind, text) "
+                  "SELECT chat_id, {}, sender_id, sender_name, sent_at, edited_at, false, {}, kind, text FROM messages WHERE message_id = 60").format
+        change_original = "UPDATE message_originals SET {} WHERE message_id = {}".format
+        for statement, message_id, is_right in (
+            # What is in the export is what the export says, even if it claims to be a later edit or from another import.
+            (change("edited_at = now()", 6), 6, False),
+            (change("edited_at = now(), text = 'x'", 4), 4, False),
+            (change(f"revision = {last_import - 1}", 6), 6, False),
+            (change(f"revision = {last_import - 1}", -3), -3, True),
+            (change(f"revision = {last_import - 1}, text = 'x'", -3), -3, False),
+            (change("text = 'x'", 70), 70, False),
+            (insert(8, last_import - 1), 8, False),
+            # What is not in the export is from an import before the last one, and later than what MongoDB knows.
+            (insert(61, last_import - 1), 61, True),
+            (insert(61, last_import), 61, False),
+            (insert(61, -1).replace("false", "true"), 61, False),  # recorded, but without an original
+            (change(f"revision = {last_import}", 60), 60, False),
+            (change(f"revision = {last_import}", 50), 50, False),
+            (change("edited_at = '-infinity'", 50), 50, False),
+            # Another original has a higher rank, and the same rank means the same original.
+            (change_original("data = jsonb_set(data::jsonb, '{update_id}', '7')::json", 2), 2, False),
+            (change_original("data = jsonb_set(data::jsonb, '{update_id}', '7')::json", 4), 4, False),
+            (change_original("data = jsonb_set(data::jsonb, '{update_id}', '7')::json", 50), 50, False),
+            (change_original("revision = 1", 4), 4, False),
+            # Only an imported row can have the name from an import before.
+            (change("sender_name = 'x'", 6), 6, True),
+            (change("sender_name = 'x'", 4), 4, True),
+            (change("sender_name = 'x'", 2), 2, False),
+            (change("sender_name = 'x'", 20), 20, False),
+            # A recorded row is the version of its own original, and an imported one is later than its original.
+            (change("revision = 99", 20), 20, False),
+            (change("edited_at = now()", 20), 20, False),
+            (change(f"recorded = false, revision = {last_import - 1}", 20), 20, False),
+            (change("recorded = true, revision = 1000", 6), 6, False),
+        ):
+            with self.subTest(statement):
+                self.query("CREATE TABLE right_messages AS SELECT * FROM messages")
+                self.query("CREATE TABLE right_originals AS SELECT * FROM message_originals")
+                try:
+                    self.query(statement)
+                    self.assertEqual(await self.verify(), is_right, self.report)
+                    wrong = {line.rpartition(": ")[2] for line in self.report if line.startswith("- ")}
+                    self.assertEqual(wrong, set() if is_right else {str(message_id)})
+                finally:
+                    columns = "chat_id, message_id, sender_id, sender_name, sent_at, edited_at, recorded, revision, kind, text"
+                    self.query("TRUNCATE messages, message_originals")
+                    self.query(f"INSERT INTO messages ({columns}) SELECT {columns} FROM right_messages")
+                    self.query("INSERT INTO message_originals SELECT * FROM right_originals")
+                    self.query("DROP TABLE right_messages, right_originals")
+
+    async def test_early_messages_of_an_import_before(self):
+        """The last import was without --complete, so they are still those of the first one."""
+        await self.move()
+        await self.import_export(complete=False)
+        self.assertTrue(await self.verify(final=True), self.report)
+
     async def test_differences_are_still_noticed(self):
         await self.used()
         for column, value, message_id, reason in (
@@ -450,6 +525,21 @@ class TablesTests(VerifyTestCase):
             with self.assertRaises(ReadOnlySqlTransaction):
                 await tables._connection.execute("DELETE FROM messages")
         self.assertEqual(len(before), 7)
+
+    async def test_revisions_of_imported_messages(self):
+        """They are relative to the last import of the same chat."""
+        await self.move()
+        await self.import_export(complete=False)
+        self.query("""
+            INSERT INTO messages (chat_id, message_id, sender_id, sender_name, sent_at, edited_at, recorded, revision, kind, text)
+            VALUES (-1002, 1, 1, 'x', now(), now(), false, 90, 'text', 'x'), (-1002, 2, 1, 'x', now(), now(), true, 95, 'text', 'x')
+        """)
+        async with tables_at_one_moment(self.database) as tables:
+            revisions = {(row.chat, row.id): row.state.revision async for rows in tables.rows() for row in rows if row.id != 5}
+        self.assertEqual(revisions, {
+            (GROUP_ID, -3): -1, (GROUP_ID, 1): 1, (GROUP_ID, 2): 2, (GROUP_ID, 3): 4, (GROUP_ID, 4): 0, (GROUP_ID, 6): 0,
+            (-1002, 1): 0, (-1002, 2): 95,
+        })
 
 
 class StatusTests(VerifyTestCase):

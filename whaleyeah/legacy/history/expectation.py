@@ -21,7 +21,7 @@ class State(NamedTuple):
 
     edited: float  # seconds since 1970, or -inf
     recorded: bool
-    revision: int  # update id of a recorded version, 0 for any import
+    revision: int  # update id of a recorded version; 0 for the last import, and negative for one before
     sent: float
     sender: int
     kind: str
