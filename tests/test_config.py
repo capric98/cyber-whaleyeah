@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import logging
+import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Any
@@ -298,6 +299,11 @@ class RedactorTests(ConfigTestCase):
             with self.subTest(address):
                 redact = Redactor(self.load(database=DATABASE | {"uri": address})[0])
                 self.assertEqual(redact(text), redacted)
+
+    def test_password_of_the_database_in_the_environment(self):
+        with patch.dict(os.environ, PGPASSWORD="pass/word"):
+            redact = Redactor(self.load()[0])
+        self.assertEqual(redact("pass/word pass%2Fword fake-secret"), "********* *********** ***********")
 
     def test_password_of_the_paste_service(self):
         redact = Redactor(self.load(paste_url="https://me:password@example.com/")[0])

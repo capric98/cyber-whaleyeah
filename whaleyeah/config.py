@@ -4,7 +4,7 @@ import json
 import logging
 import re
 from collections.abc import Iterable, Iterator
-from os import PathLike
+from os import PathLike, environ
 from typing import Annotated, Any, NamedTuple
 from urllib.parse import quote, quote_plus, unquote, unquote_plus, urlsplit
 
@@ -239,8 +239,8 @@ def remove_credentials(content: str, credentials: Iterable[str]) -> str:
 class Redactor:
     """Replaces secrets with stars. Every error text that goes to a chat has to pass through it; the log does so itself.
 
-    It knows what is declared as ``SecretStr``, passwords in addresses, and options with a name such as "Authorization",
-    which a feature may pass on without a look at them.
+    It knows what is declared as ``SecretStr``, passwords in addresses, the one in the environment variable PGPASSWORD, and
+    options with a name such as "Authorization", which a feature may pass on without a look at them.
     """
 
     def __init__(
@@ -251,6 +251,7 @@ class Redactor:
         secrets = [
             # The number of the bot before the colon is public. If nothing follows a colon, the whole text is secret.
             token.partition(":")[2] or token,
+            environ.get("PGPASSWORD", ""),
             *[
                 *_passwords(address)
                 for address in (settings.database.uri.get_secret_value(), settings.paste_url, *addresses)
