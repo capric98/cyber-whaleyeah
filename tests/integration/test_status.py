@@ -42,30 +42,40 @@ class StatusTestCase(DatabaseTestCase):
             await make_ready(self.database)
         if wanted is Status.IN_USE:
             with self.assertLogs("whaleyeah.storage.status", "WARNING"):
-                await status.check_status(self.database)
+                await status.begin_use(self.database)
         self.assertIs(await self.status(), wanted)
 
 
 class StartTests(StatusTestCase):
+    async def test_check_alone_changes_nothing(self):
+        for before in (Status.NONE, Status.READY, Status.IN_USE):
+            with self.subTest(before), self.assertNoLogs("whaleyeah.storage.status"):
+                self.query("TRUNCATE feature_state")
+                await self.become(before)
+                stored = self.query("SELECT * FROM feature_state")
+                await status.check_status(self.database)
+                self.assertEqual(self.query("SELECT * FROM feature_state"), stored)
+
     async def test_new_installation_starts_with_a_warning(self):
         with self.assertLogs("whaleyeah.storage.status", "WARNING") as logs:
-            await status.check_status(self.database)
+            await status.begin_use(self.database)
         self.assertIn("The history is empty", logs.output[0])
         self.assertIs(await self.status(), Status.IN_USE)
         with self.assertNoLogs("whaleyeah.storage.status"):  # not again
-            await status.check_status(self.database)
+            await status.begin_use(self.database)
 
     async def test_new_installation_that_has_imported_its_history(self):
         await status.withdraw_permission(self.database)
         self.add_message()
         with self.assertNoLogs("whaleyeah.storage.status"):
-            await status.check_status(self.database)
+            await status.begin_use(self.database)
         self.assertIs(await self.status(), Status.IN_USE)
 
     async def test_unverified_history(self):
         await self.become(Status.UNVERIFIED)
-        with self.assertRaisesRegex(NotReady, "has not been verified.*verify --final"):
-            await status.check_status(self.database)
+        for step in (status.check_status, status.begin_use):
+            with self.assertRaisesRegex(NotReady, "has not been verified.*verify --final"):
+                await step(self.database)
         self.assertIs(await self.status(), Status.UNVERIFIED)
 
     async def test_verified_history_only_within_an_hour(self):
@@ -78,13 +88,14 @@ class StartTests(StatusTestCase):
             """, age)
 
         verified_before("60 minutes")
-        with self.assertRaisesRegex(NotReady, "more than an hour ago"):
-            await status.check_status(self.database)
+        for step in (status.check_status, status.begin_use):
+            with self.assertRaisesRegex(NotReady, "more than an hour ago"):
+                await step(self.database)
         self.assertIs(await self.status(), Status.READY)
         verified_before("59 minutes")
-        await status.check_status(self.database)
+        await status.begin_use(self.database)
         self.assertIs(await self.status(), Status.IN_USE)
-        await status.check_status(self.database)
+        await status.begin_use(self.database)
 
 
 class ToolTests(StatusTestCase):
@@ -116,7 +127,7 @@ class ToolTests(StatusTestCase):
         await self.become(Status.READY)
         self.query("""UPDATE feature_state SET value = '{"name": "ready", "since": "2020-01-01"}' WHERE key = 'status'""")
         await make_ready(self.database)
-        await status.check_status(self.database)
+        await status.begin_use(self.database)
 
     async def test_permission_needs_the_lock_of_the_tool(self):
         """If its connection has broken, another copy may have emptied the tables since the check."""
@@ -161,7 +172,7 @@ class ToolTests(StatusTestCase):
                         self.fail("two tools")
                 await self.become(Status.IN_USE)
                 async with Database(self.uri) as bot:  # it can start while a tool runs
-                    await status.check_status(bot)
+                    await status.begin_use(bot)
                 1 / 0
         async with status.only_tool(other):
             pass
@@ -186,7 +197,7 @@ class SimultaneousTests(StatusTestCase):
         for number in range(20):
             self.query("TRUNCATE feature_state")
             self.add_message()
-            steps = [status.check_status(self.database), status.begin_copy(self.database)]
+            steps = [status.begin_use(self.database), status.begin_copy(self.database)]
             started, emptied = await asyncio.gather(*steps[::(-1) ** number], return_exceptions=True)
             if number % 2:
                 started, emptied = emptied, started

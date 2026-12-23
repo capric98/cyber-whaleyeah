@@ -98,7 +98,7 @@ class RepetitionTests(MoveTestCase):
         self.mongodb.insert(recorded("one", update_id=1, message_id=1))
         await self.copy()
         await make_ready(self.database)
-        await status.check_status(self.database)
+        await status.begin_use(self.database)
         self.mongodb.documents.clear()
         self.mongodb.insert(recorded("two", update_id=2, message_id=2))
         await self.copy()

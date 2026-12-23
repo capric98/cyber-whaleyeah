@@ -1,13 +1,14 @@
 """Let the bot record and search its history in PostgreSQL. Most tests are those of the bot without a database."""
 
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import signal
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 
 from fake_bot import BotTestCase
+from fake_features import create_echo, known_feature
 from fake_server import configured
 from fake_telegram import ADMIN, message
 from integration.postgres import DatabaseTestCase, make_ready, on_server
@@ -142,20 +143,21 @@ class InterruptionTests(PostgresBotTestCase):
 class StartTests(PostgresBotTestCase):
     """Run the whole program. These tests are no coroutines, because the program starts an event loop itself."""
 
-    def start(self):
+    def start(self, **settings):
         """Return what the bot logs, and whether it asks Telegram for updates. It stops then."""
-        self.telegram.on_poll = lambda: signal.raise_signal(signal.SIGTERM)
-        with configured(self.telegram, self.log, database={"uri": self.uri}) as path:
-            try:
-                main(["run", "-c", str(path)])
-            except SystemExit:
-                self.assertEqual(self.telegram.calls, [])
+        polled = []
+
+        def stop():
+            polled.append(True)
+            signal.raise_signal(signal.SIGTERM)
+
+        self.telegram.on_poll = stop
+        with configured(self.telegram, self.log, database={"uri": self.uri}, **settings) as path, suppress(SystemExit):
+            main(["run", "-c", str(path)])
         log = self.log.getvalue()
         self.log.seek(0)
         self.log.truncate()  # An error in the log would fail the test.
-        has_started = bool(self.telegram.calls)
-        self.telegram.calls.clear()
-        return log, has_started
+        return log, bool(polled)
 
     def prepare(self, *steps):
         async def do():
@@ -194,6 +196,26 @@ class StartTests(PostgresBotTestCase):
         self.assertTrue(self.start()[1])
         self.query("""UPDATE feature_state SET value = jsonb_set(value, '{since}', '"2020-01-01"') WHERE key = 'status'""")
         self.assertTrue(self.start()[1])  # It has been in use.
+
+    def test_start_that_telegram_rejects_does_not_use_the_history(self):
+        self.prepare(status.begin_copy, self.add_message, make_ready)
+        before = self.query("SELECT * FROM feature_state")
+        self.telegram.errors = {"getMe": "Unauthorized"}
+        self.assertIn("was rejected", self.start()[0])
+        self.assertEqual(self.query("SELECT * FROM feature_state"), before)
+        self.telegram.errors.clear()
+        self.assertTrue(self.start()[1])
+
+    def test_copy_that_begins_during_the_start(self):
+        async def create(settings, services):
+            await status.begin_copy(services.database)
+            return await create_echo(settings, services)
+
+        self.prepare(status.begin_copy, self.add_message, make_ready)
+        with known_feature("echo", create):
+            log, has_started = self.start(plugins={"echo": {}})
+        self.assertFalse(has_started)
+        self.assertRegex(log, r"\[CRITICAL\].*The bot does not start\. The history in PostgreSQL has not been verified")
 
     def test_history_that_was_verified_long_ago(self):
         self.prepare(status.begin_copy, self.add_message, make_ready)

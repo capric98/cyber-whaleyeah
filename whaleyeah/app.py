@@ -16,7 +16,7 @@ from telegram.ext import Application, Updater
 from .config import Redactor, Settings, WebhookSettings
 from .feature import Entry, Services
 from .storage.database import Database
-from .storage.status import NotReady, check_address, check_status
+from .storage.status import NotReady, begin_use, check_address, check_status
 from .tg.access import Administrators
 from .tg.commands import NON_ASCII, CommandHandler, CommandRule
 from .tg.delivery import Delivery
@@ -55,6 +55,7 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
         )
         for entry in entries:
             await add_feature(application, entry, services, resources)
+        await begin_use(database)
         await resources.enter_async_context(receiving(application, settings, stop))
         await stop.wait()
 

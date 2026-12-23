@@ -390,7 +390,7 @@ class SeveralChatsTests(VerifyTestCase):
         """Once the new bot has used the tables, a row may come from an import before the last one of the same chat."""
         await self.move()
         await make_ready(self.database)
-        await status.check_status(self.database)
+        await status.begin_use(self.database)
         write_export(self.other, [exported(-1, "early two"), exported(1, "two again", **edited(100)), exported(29, "many")], chat_id=self.OTHER)
         await self.import_export(self.other, chats=self.chats)
         self.assertTrue(await self.verify(self.path, self.other, self.new, chats=self.chats), self.report)
@@ -494,7 +494,7 @@ class NewBotTests(VerifyTestCase):
     async def used(self):
         await self.move()
         await make_ready(self.database)
-        await status.check_status(self.database)
+        await status.begin_use(self.database)
 
     async def test_what_the_new_bot_has_recorded(self):
         await self.used()
@@ -657,7 +657,7 @@ class NewBotTests(VerifyTestCase):
         await self.copy()
         await self.import_export()
         self.assertTrue(await self.verify(final=True))
-        await status.check_status(self.database)
+        await status.begin_use(self.database)
 
         # Back to the old bot, which records a reply to the other one.
         reply = message("I am a bot", sender={"id": 99, "is_bot": True, "first_name": "Bot"}, message_id=2)

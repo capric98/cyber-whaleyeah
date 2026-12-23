@@ -58,7 +58,11 @@ class FakeDatabase:
 @contextlib.contextmanager
 def without_postgres(check_status=None):
     """Let the bot start without a database server. The function decides whether it may."""
-    with patch.object(app, "Database", FakeDatabase), patch.object(app, "check_status", check_status or AsyncMock()):
+    with (
+        patch.object(app, "Database", FakeDatabase),
+        patch.object(app, "check_status", check_status or AsyncMock()),
+        patch.object(app, "begin_use", AsyncMock()),
+    ):
         yield
 
 

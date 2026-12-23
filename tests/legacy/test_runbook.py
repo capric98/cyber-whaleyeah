@@ -17,7 +17,7 @@ from whaleyeah.__main__ import main as whaleyeah
 from whaleyeah.features.history.messages import from_telegram
 from whaleyeah.features.history.store import HistoryStore
 from whaleyeah.legacy.history.__main__ import main as history
-from whaleyeah.storage.status import NotReady, Status, check_address, check_status
+from whaleyeah.storage.status import NotReady, Status, begin_use, check_address
 from whaleyeah.tg.commands import CommandRule
 
 
@@ -82,7 +82,7 @@ class RunbookTests(MoveTestCase):
 
     async def start_new_bot(self):
         check_address(self.address)
-        await check_status(self.database)
+        await begin_use(self.database)
 
     async def test_whole_move(self):
         self.old_bot("hello", 1)

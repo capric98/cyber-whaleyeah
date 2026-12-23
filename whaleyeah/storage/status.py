@@ -8,8 +8,10 @@ keeps the bot from starting with a history that is not complete:
     ready       everything has been compared and matches; the bot starts, but only within an hour
     in use      the bot has started; it always may from now on, and no tool deletes what it has recorded
 
-The bot checks the status before it contacts Telegram, and a tool changes it before it changes anything else. Both hold
-the lock of the database meanwhile, so the bot cannot start just before a copy empties the tables.
+The bot checks the status before it contacts Telegram. Right before it receives updates, it checks again and writes that
+the history is in use. So a start that fails in between, perhaps because Telegram rejects the token, changes nothing. A tool
+changes the status before it changes anything else. All of them hold the lock of the database meanwhile, so the bot cannot
+start just before a copy empties the tables.
 """
 
 import asyncio
@@ -58,21 +60,15 @@ def check_address(address: str) -> None:
 
 
 async def check_status(database: Database) -> None:
-    """Let the bot start, and remember that it has started. Otherwise raise NotReady."""
+    """Raise NotReady if the bot may not start with this history."""
     async with _locked(database) as connection:
-        status, is_recent = await _read(connection)
-        if status is Status.UNVERIFIED:
-            raise NotReady(
-                "The history in PostgreSQL has not been verified since the last copy or import, so messages may be missing. "
-                'Finish the move with "python -m whaleyeah.legacy.history verify --final", and start the bot within an hour '
-                "after that has succeeded. To go on with MongoDB instead, start the old version with its old configuration."
-            )
-        if status is Status.READY and not is_recent:
-            raise NotReady(
-                "The history was verified more than an hour ago. If the old bot has run since, its messages are missing here. "
-                "Stop it, export the chat again, repeat the copy, the import and the verification, and start this version "
-                "within an hour after that."
-            )
+        await _check(connection)
+
+
+async def begin_use(database: Database) -> None:
+    """Remember that the bot uses the history from now on. Raise NotReady if a tool has forbidden that since the first check."""
+    async with _locked(database) as connection:
+        status = await _check(connection)
         if status is Status.NONE and await _is_empty(connection):
             logger.warning("The history is empty. Older messages can be added with: python -m whaleyeah import-history")
         if status is not Status.IN_USE:
@@ -137,6 +133,24 @@ async def _locked(database: Database) -> AsyncGenerator[AsyncConnection]:
     """One transaction under the lock."""
     async with database.lock() as connection, asyncio.timeout(DEFAULT_LIMIT), connection.transaction():
         yield connection
+
+
+async def _check(connection: AsyncConnection) -> Status:
+    """Return the status if the bot may start with it. Otherwise raise NotReady."""
+    status, is_recent = await _read(connection)
+    if status is Status.UNVERIFIED:
+        raise NotReady(
+            "The history in PostgreSQL has not been verified since the last copy or import, so messages may be missing. "
+            'Finish the move with "python -m whaleyeah.legacy.history verify --final", and start the bot within an hour '
+            "after that has succeeded. To go on with MongoDB instead, start the old version with its old configuration."
+        )
+    if status is Status.READY and not is_recent:
+        raise NotReady(
+            "The history was verified more than an hour ago. If the old bot has run since, its messages are missing here. "
+            "Stop it, export the chat again, repeat the copy, the import and the verification, and start this version "
+            "within an hour after that."
+        )
+    return status
 
 
 async def _read(connection: AsyncConnection) -> tuple[Status, bool]:

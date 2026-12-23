@@ -210,12 +210,12 @@ class StatusTests(ImportTestCase):
 
     async def test_running_bot_is_not_disturbed(self):
         await make_ready(self.database)
-        await status.check_status(self.database)
+        await status.begin_use(self.database)
         save = HistoryStore.save
 
         async def save_while_the_bot_restarts(store, versions):
             async with asyncio.timeout(10), Database(self.uri) as bot:
-                await status.check_status(bot)
+                await status.begin_use(bot)
             return await save(store, versions)
 
         with patch.object(HistoryStore, "save", save_while_the_bot_restarts):

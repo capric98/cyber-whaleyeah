@@ -140,7 +140,7 @@ class RandomHistoryTests(MoveTestCase):
         self.random.shuffle(self.mongodb.documents)  # Only their ids tell the order.
         if used:
             await make_ready(self.database)
-            await status.check_status(self.database)
+            await status.begin_use(self.database)
         seen = self.some(versions, 0.4) if used else []
         self.random.shuffle(seen)
         halfway = self.random.randrange(1, len(versions))

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 import psycopg
 
 from fake_bot import BotTestCase
+from fake_features import create_echo, known_feature
 from fake_server import FakeDatabase, configured
 from whaleyeah import app
 from whaleyeah.__main__ import main
@@ -17,13 +18,13 @@ from whaleyeah.storage.status import NotReady
 class RefusedStartTests(BotTestCase):
     """Run the whole program. These tests are no coroutines, because the program starts an event loop itself."""
 
-    def refusal(self, **settings):
-        """Return what the bot says when it does not start. It has not talked to Telegram then."""
+    def refusal(self, *, calls=(), **settings):
+        """Return what the bot says when it does not start. Until then it has asked Telegram for nothing but the given calls."""
         self.telegram.on_poll = lambda: signal.raise_signal(signal.SIGTERM)  # A bot that starts nevertheless stops at once.
         with configured(self.telegram, self.log, **settings) as path, self.assertRaises(SystemExit) as stopped:
             main(["run", "-c", str(path)])
         self.assertEqual(stopped.exception.code, 1)
-        self.assertEqual(self.telegram.calls, [])
+        self.assertEqual([method for method, _ in self.telegram.calls], list(calls))
         log = self.log.getvalue()
         self.log.seek(0)
         self.log.truncate()  # An error in the log would fail the test.
@@ -34,6 +35,18 @@ class RefusedStartTests(BotTestCase):
         with patch.object(app, "check_status", AsyncMock(side_effect=NotReady("Finish the move first."))) as check_status:
             self.assertIn("The bot does not start. Finish the move first.\n", self.refusal())
         self.assertIsInstance(check_status.await_args.args[0], FakeDatabase)
+
+    def test_status_that_changes_during_the_start(self):
+        """The bot looks again when everything is ready, and before it receives anything."""
+        async def refuse(database):
+            created.assert_awaited_once()
+            self.assertIsInstance(database, FakeDatabase)
+            raise NotReady("Finish the move first.")
+
+        created = AsyncMock(side_effect=create_echo)
+        with known_feature("echo", created), patch.object(app, "begin_use", refuse):
+            log = self.refusal(calls=["getMe"], plugins={"echo": {}})
+        self.assertIn("The bot does not start. Finish the move first.\n", log)
 
     def test_address_of_mongodb(self):
         with patch.object(app, "Database") as database:
