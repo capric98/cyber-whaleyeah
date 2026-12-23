@@ -40,9 +40,12 @@ async def find_matches(http: httpx.AsyncClient, api_key: str | None, file_name: 
     """Return similar pictures, the most similar one first. The web service gets to see the name of the file."""
     parameters = _PARAMETERS if api_key is None else {"api_key": api_key, **_PARAMETERS}
     response = await http.post(_URL, params=parameters, files={"file": (file_name, picture)}, timeout=_TIMEOUT)
-    if reason := _refusal(response, is_anonymous=api_key is None):
+    if response.status_code != 200:
+        raise SauceNaoError(_failure(response))
+    answer = response.json()
+    if reason := _refusal(answer["header"], is_anonymous=api_key is None):
         raise SauceNaoError(reason)
-    results = response.json()["results"] or []
+    results = answer["results"] or []
     results.sort(key=lambda result: float(result["header"]["similarity"]), reverse=True)
     return [
         Match(
@@ -52,12 +55,9 @@ async def find_matches(http: httpx.AsyncClient, api_key: str | None, file_name: 
     ]
 
 
-def _refusal(response: httpx.Response, *, is_anonymous: bool) -> str | None:
-    """Return why the web service did not search, or None if it did."""
-    # As in https://saucenao.com/tools/examples/api/identify_images_v1.1.py
+# Both as in https://saucenao.com/tools/examples/api/identify_images_v1.1.py
+def _failure(response: httpx.Response) -> str:
     match response.status_code:
-        case 200:
-            header = response.json()["header"]
         case 403:
             return "Invalid API key"
         case 413:
@@ -68,6 +68,9 @@ def _refusal(response: httpx.Response, *, is_anonymous: bool) -> str | None:
         case code:
             return f"Server returned status code {code}"
 
+
+def _refusal(header: dict[str, Any], *, is_anonymous: bool) -> str | None:
+    """Return why the web service did not search, or None if it did."""
     if header["status"] < 0:
         return "Unknown client error, status < 0"
     if header["status"] > 0:
