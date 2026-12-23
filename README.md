@@ -435,12 +435,13 @@ Failed and empty answers are reported, but not remembered.
 The newest `memory_size` answers of each command are stored in PostgreSQL, each
 with all prompts and answers that led to it, including the pictures that the
 service has made. So a restart ends no conversation, and backups contain them as
-well. A conversation does end if the command loses the first of its names, or if
-the address, the `extra_query` or the `api_type` of the service changes; what was
-said to one service never reaches another one by itself. Further names, another
-model or a new `api_key` change nothing. A smaller `memory_size` counts from the
-next answer. A command that is removed from the configuration leaves its
-conversations behind. This deletes those of all commands:
+well. A conversation does end if the command loses the name that came first when it
+answered, or if the address, the `extra_query` or the `api_type` of the service
+changes; what was said to one service never reaches another one by itself. Further
+names, another model, other `extra_headers` or a new `api_key` change nothing. A
+smaller `memory_size` counts from the next answer. A command that is removed from
+the configuration leaves its conversations behind. This deletes those of all
+commands:
 
 ```bash
 docker compose exec -T whaleyeah-postgres psql -U postgres -d whaleyeah -c 'TRUNCATE ai_memory'
