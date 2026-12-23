@@ -67,6 +67,12 @@ def _log_level(value: object) -> int:
     return levels[value.upper()]
 
 
+def _web_address(value: object) -> str:
+    if value and (not isinstance(value, str) or not re.fullmatch(r"https?://[^/\s]+(/\S*)?", value)):
+        raise ValueError("must be an address such as https://shz.al/, or empty")
+    return value or ""
+
+
 class Address(NamedTuple):
     host: str
     port: int
@@ -140,6 +146,8 @@ class Settings(SettingsModel):
     token: Annotated[SecretStr, Field(min_length=1)]
     log_level: Annotated[int, PlainValidator(_log_level)] = logging.INFO
     database: DatabaseSettings
+    # A service that shows texts which are too long for Telegram. Without one, they are sent as files.
+    paste_url: Annotated[str, PlainValidator(_web_address), Field(repr=False)] = "https://shz.al/"  # may have a password
     # By the name of the entry. The module that serves an entry checks its content.
     plugins: dict[str, Any] = {}
     jobs: dict[str, Any] = {}
@@ -225,6 +233,7 @@ class Redactor:
             # The number of the bot before the colon is public. If nothing follows a colon, the whole text is secret.
             token.partition(":")[2] or token,
             *_passwords(settings.database.uri.get_secret_value()),
+            *_passwords(settings.paste_url),
             *_secrets(list(features)),
         ]
         if isinstance(settings, WebhookSettings):

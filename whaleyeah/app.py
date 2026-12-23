@@ -52,6 +52,7 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
             administrators=await resources.enter_async_context(Administrators(application.bot)),
             http=http,
             redact=redact,
+            paste_url=settings.paste_url,
             job_queue=application.job_queue,
             commands=CommandRule(
                 [

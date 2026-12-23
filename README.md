@@ -219,17 +219,31 @@ values depend on the model; `gemini-3.5-flash-lite` accepts `minimal`, `low`,
 `medium`, and `high`. Tool names may optionally use a `tool_` prefix, so
 `tool_code_execution` and `code_execution` enable the same tool.
 
+A prompt may contain, or reply to, a photo, a sticker, a voice message, a video
+or any other file, which is sent to the model. If a file is larger than
+`max_attachment_size` or cannot be downloaded, the bot says so and asks nothing.
+A request fails after ten minutes without a sign of life.
+
 Each request sends its full conversation history with `store=false`. Conversation
 memory stays in the bot process. A new command starts a separate conversation;
-replying to a cached bot message continues that message's conversation. Replies
-to the same message create independent branches. If the message is no longer
-cached, only the replied-to message and the current input are sent.
+replying to an answer continues the conversation behind it. Replies to the same
+answer create independent branches. If the bot no longer knows the answer, only
+the replied-to message and the current input are sent. The bot remembers the
+Telegram ids of files, not their contents, and downloads them again whenever the
+conversation goes on.
 
-`memory_size` limits cached bot-message entries (not the number of turns in each
-conversation), with FIFO eviction and a default of 10. Set it to 0 to disable
-memory. Restarting the bot clears the cache. Complete model steps, tool results,
-citations, and thought signatures are retained locally for subsequent turns;
-Telegram formatting and error messages are kept out of the API history.
+`memory_size` is the number of answers that can be continued (not the number of
+turns in each conversation). The oldest are forgotten first. The default is 10,
+and 0 disables the memory. Restarting the bot clears it. Complete model steps,
+tool results, citations, and thought signatures are retained for subsequent
+turns; Telegram formatting is kept out of the API history. Failed and empty
+answers are reported, but not remembered.
+
+An answer of more than 32768 characters goes to [shz.al](https://shz.al/), and
+the bot sends the link, with which everybody can read it for three days. For
+another service of the same kind, set `paste_url` at the top level of the
+configuration to its address. If `paste_url` is empty, or if the service fails,
+the bot sends the answer as a file, `answer.md`.
 
 Run the migration tests with `uv run --frozen python -m unittest discover -s tests`.
 After changing source code or dependencies, with MongoDB already running and

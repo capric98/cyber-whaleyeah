@@ -21,6 +21,13 @@ JPEG = b"\xff\xd8\xff a photo"
 PNG = b"\x89PNG\r\n\x1a\n a picture"
 KEY = "sk-test-1234567890"
 
+# A photo and a picture that was sent as a document, as Telegram describes them in a message.
+PHOTO = {"photo": [
+    {"file_id": "small.jpg", "file_unique_id": "1", "width": 90, "height": 90},
+    {"file_id": "photo.jpg", "file_unique_id": "2", "width": 800, "height": 800},
+]}
+PICTURE = {"document": {"file_id": "picture.png", "file_unique_id": "3", "file_name": "picture.png", "mime_type": "image/png"}}
+
 
 async def soon() -> None:
     """Let other tasks run, as the pauses of a real stream do."""
@@ -58,22 +65,26 @@ class Service:
             case httpx2.Response():
                 return reply
             case Reply(status=200) if self.streams:
-                return self.stream(self.events(reply), reply.pause)
+                return self.stream(*self.events(reply), pause=reply.pause)
             case Reply(status=200):
                 await reply.pause()
                 return httpx2.Response(200, json=self.whole(reply))
         return httpx2.Response(reply.status, json={"error": {"message": reply.error, "code": reply.status}})
 
-    def stream(self, events: Sequence[dict[str, Any]], pause: Callable[[], Awaitable[None]] = soon) -> httpx2.Response:
-        """Answer with these events, and count the stream as open until the bot closes it."""
+    def stream(self, beginning=(), parts=(), end=(), *, pause=soon) -> httpx2.Response:
+        """Answer with these events, pausing after each part, and count the stream as open until the bot closes it."""
         service = self
         service.open_streams += 1
 
         class Body(httpx2.AsyncByteStream):
             async def __aiter__(self):
-                for event in events:
+                for event in beginning:
+                    yield service.encode(event)
+                for event in parts:
                     yield service.encode(event)
                     await pause()
+                for event in end:
+                    yield service.encode(event)
                 yield b"data: [DONE]\n\n"
 
             async def aclose(self):
@@ -90,7 +101,8 @@ class Service:
     def encode(self, event: dict[str, Any]) -> bytes:
         return f"data: {json.dumps(event)}\n\n".encode()
 
-    def events(self, reply: Reply) -> list[dict[str, Any]]:
+    def events(self, reply: Reply) -> tuple[list[dict[str, Any]], ...]:
+        """Return the events before the parts of the answer, those with the parts, and those after them."""
         raise NotImplementedError
 
     def whole(self, reply: Reply) -> dict[str, Any]:
@@ -107,11 +119,12 @@ class ChatCompletions(Service):
             choices = [{"index": 0, "finish_reason": None, **choice}] if choice else []
             return {"id": "1", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": choices}
 
-        events = [chunk(delta={"role": "assistant", "content": ""})]
-        events += [chunk(delta={"content": part}) for part in reply.parts]
-        if reply.error:
-            return [*events, {"error": {"message": reply.error, "code": 500}}]
-        return [*events, chunk(delta={}, finish_reason="stop"), chunk()]
+        error = {"error": {"message": reply.error, "code": 500}}
+        return (
+            [chunk(delta={"role": "assistant", "content": ""})],
+            [chunk(delta={"content": part}) for part in reply.parts],
+            [error] if reply.error else [chunk(delta={}, finish_reason="stop"), chunk()],
+        )
 
     def whole(self, reply):
         return {"id": "1", "object": "chat.completion", "created": 1, "model": "m", "choices": [
@@ -128,14 +141,14 @@ class Responses(Service):
 
     def events(self, reply):
         begun = self.whole(reply) | {"status": "in_progress", "output": []}
-        place = {"item_id": "msg_1", "output_index": 0, "content_index": 0}
-        events = [{"type": "response.created", "response": begun}]
-        events += [{"type": "response.output_text.delta", "delta": part, **place} for part in reply.parts]
-        if reply.error:
-            events.append({"type": "error", "code": "server_error", "message": reply.error, "param": None})
-        else:
-            events.append({"type": "response.completed", "response": self.whole(reply)})
-        return [event | {"sequence_number": number} for number, event in enumerate(events)]
+        place = {"item_id": "msg_1", "output_index": 0, "content_index": 0, "sequence_number": 1}
+        error = {"type": "error", "code": "server_error", "message": reply.error, "param": None, "sequence_number": 2}
+        return (
+            [{"type": "response.created", "response": begun, "sequence_number": 0}],
+            [{"type": "response.output_text.delta", "delta": part, **place} for part in reply.parts],
+            [error] if reply.error else
+            [{"type": "response.completed", "response": self.whole(reply), "sequence_number": 2}],
+        )
 
     def whole(self, reply):
         content = [{"type": "output_text", "text": "".join(reply.parts), "annotations": []}]
@@ -167,17 +180,19 @@ class Gemini(Service):
         deltas = [{"type": "text", "text": part} for part in reply.parts]
         if reply.picture is not None:
             deltas.append({"type": "image", "mime_type": "image/png", "data": base64.b64encode(reply.picture).decode()})
-        return [
+        beginning = [
             {"event_type": "step.start", "index": 0, "step": {"type": "thought"}},
             {"event_type": "step.delta", "index": 0, "delta": {"type": "thought_signature", "signature": "YWJj"}},
             {"event_type": "step.stop", "index": 0},
             {"event_type": "step.start", "index": 1, "step": {"type": "model_output"}},
-            *({"event_type": "step.delta", "index": 1, "delta": delta} for delta in deltas),
-            *([{"event_type": "error", "error": {"code": "x", "message": reply.error}}] if reply.error else [
-                {"event_type": "step.stop", "index": 1},
-                {"event_type": "interaction.completed", "interaction": {"id": "1", "status": "completed"}},
-            ]),
         ]
+        end = [
+            {"event_type": "step.stop", "index": 1},
+            {"event_type": "interaction.completed", "interaction": {"id": "1", "status": "completed"}},
+        ]
+        if reply.error:
+            end = [{"event_type": "error", "error": {"code": "x", "message": reply.error}}]
+        return beginning, [{"event_type": "step.delta", "index": 1, "delta": delta} for delta in deltas], end
 
     def turns(self):
         turns = []
@@ -203,7 +218,9 @@ def make_services() -> dict[str, Service]:
         "chat_whole": ChatCompletions(openai("chat-whole.example", api_type="chat", stream=False), "chat-whole.example", False),
         "responses": Responses(openai("responses.example"), "responses.example"),
         "responses_whole": Responses(openai("responses-whole.example", stream=False), "responses-whole.example", False),
-        "gemini": Gemini({"api_key": KEY, "whitelist_chat": [GROUP["id"]]}, "generativelanguage.googleapis.com"),
+        "gemini": Gemini({
+            "__module_name__": "gemini", "api_key": KEY, "whitelist_chat": [GROUP["id"]],
+        }, "generativelanguage.googleapis.com"),
     }
 
 
@@ -242,6 +259,12 @@ class AITestCase(BotTestCase):
         """Let the bot handle a message, and return what the chat gets: texts, and files as (name, content, type)."""
         await self.receive("message", message(text, **fields))
         return self.answers()
+
+    def expect_error(self, pattern):
+        """An [ERROR] in the log fails a test, unless the test expects it."""
+        self.assertRegex(self.log.getvalue(), rf"\[ERROR\][^\n]*{pattern}")
+        self.log.seek(0)
+        self.log.truncate()
 
     def answers(self):
         contents = {

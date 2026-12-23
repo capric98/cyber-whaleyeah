@@ -85,6 +85,15 @@ class AcceptedTests(ConfigTestCase):
         self.assertIs(type(settings.database.group_id), int)
         self.assertEqual(settings.database.group_id, -1001145141919)
 
+    def test_paste_service(self):
+        for options, address in [
+            ({}, "https://shz.al/"), ({"paste_url": "http://localhost:8080"}, "http://localhost:8080"),
+            ({"paste_url": "https://me:password@example.com/sub/"}, "https://me:password@example.com/sub/"),
+            ({"paste_url": ""}, ""), ({"paste_url": None}, ""),
+        ]:
+            with self.subTest(options):
+                self.assertEqual(self.load(**options)[0].paste_url, address)
+
     def test_options_without_effect_are_accepted(self):
         for value in [True, "anything", {"heading_level_1": "📌"}, None]:
             with self.subTest(value=value):
@@ -130,6 +139,7 @@ class RefusedTests(ConfigTestCase):
             "token": ["", 5, None], "log_level": [10, None, "", "verbose"], "webhook": ["", None, 5],
             "listen": ["0.0.0.0", ":", "0.0.0.0:http", 10000, None, ""],
             "database": [None, "mongodb://127.0.0.1", []], "plugins": [None, ["openai"]], "jobs": [None, 5],
+            "paste_url": ["shz.al", "ftp://shz.al/", "https://", "https://shz.al/ /", 5, True, ["https://shz.al/"]],
         }.items():
             for wrong in value:
                 with self.subTest(key=key, value=wrong):
@@ -272,6 +282,10 @@ class RedactorTests(ConfigTestCase):
             with self.subTest(address):
                 redact = Redactor(self.load(database=DATABASE | {"uri": address})[0])
                 self.assertEqual(redact(text), redacted)
+
+    def test_password_of_the_paste_service(self):
+        redact = Redactor(self.load(paste_url="https://me:password@example.com/")[0])
+        self.assertEqual(redact("me:password@example.com"), "me:********@example.com")
 
     def test_secrets_of_features(self):
         features = [

@@ -15,7 +15,7 @@ from fake_telegram import TOKEN
 
 class PluginLogTests(AIPluginTestCase):
     async def test_failed_download_is_reported_without_the_token(self):
-        for command in ["openai", "gemini"]:
+        for command in ["openai"]:
             with self.subTest(command=command), self.assertLogs("whaleyeah.plugins", "WARNING") as logs:
                 [reply] = await self.ask(command, photo=True)
                 for text in [reply, "\n".join(logs.output)]:
@@ -32,7 +32,7 @@ class PluginLogTests(AIPluginTestCase):
 
     async def test_failed_reply_is_reported_without_the_token(self):
         self.reply_rich.side_effect = RuntimeError("bad markdown")
-        for command in ["openai", "gemini"]:
+        for command in ["openai"]:
             with self.subTest(command=command), self.assertLogs("whaleyeah.plugins", "WARNING") as logs:
                 reply_text = AsyncMock(side_effect=[RuntimeError(f"no reply {FILE_URL}"), None])
                 replies = await self.ask(command, reply_text=reply_text)

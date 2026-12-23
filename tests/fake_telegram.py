@@ -5,6 +5,7 @@ from collections.abc import Callable
 import contextlib
 from datetime import timedelta
 from html import unescape
+import inspect
 import itertools
 import json
 import re
@@ -79,9 +80,9 @@ class FakeTelegram(BaseRequest):
     def __init__(self):
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.files: dict[str, bytes] = {}  # by file path, which is also the file id
-        # What Telegram complains about, by method or by method and chat id, or a function that returns it for the parameters.
-        # "Too Many Requests: retry after 5" asks the bot to wait.
-        self.errors: dict[str | tuple[str, int], str | Callable[[dict[str, Any]], str | None]] = {}
+        # What Telegram complains about, by method or by method and chat id. A function gets the parameters, may take its
+        # time, and may return None. "Too Many Requests: retry after 5" asks the bot to wait.
+        self.errors: dict[str | tuple[str, int], str | Callable[[dict[str, Any]], Any]] = {}
         # What Telegram answers only after an event, by method and chat id.
         self.delays: dict[tuple[str, int], asyncio.Event] = {}
         self.updates: list[dict[str, Any]] = []  # those that the bot has not confirmed yet
@@ -127,6 +128,8 @@ class FakeTelegram(BaseRequest):
         error = self.errors.get(name) or self.errors.get((name, parameters.get("chat_id")))
         if callable(error):
             error = error(parameters)
+            if inspect.isawaitable(error):
+                error = await error
         if name == "sendMessage" and len(parameters["text"]) > MessageLimit.MAX_TEXT_LENGTH:
             error = "Bad Request: message is too long"
         if error:

@@ -3,15 +3,8 @@
 import base64
 import unittest
 
-from fake_ai import JPEG, KEY, PNG, AITestCase
+from fake_ai import JPEG, KEY, PHOTO, PICTURE, PNG, AITestCase
 from fake_telegram import GROUP, MEMBER, message
-
-
-PHOTO = [
-    {"file_id": "small.jpg", "file_unique_id": "1", "width": 90, "height": 90},
-    {"file_id": "photo.jpg", "file_unique_id": "2", "width": 800, "height": 800},
-]
-PICTURE = {"file_id": "picture.png", "file_unique_id": "3", "file_name": "picture.png", "mime_type": "image/png"}
 
 
 def data_url(mime_type, content):
@@ -63,8 +56,8 @@ class RequestTests(AITestCase):
         for name, service in self.only_openai().items():
             with self.subTest(name):
                 await self.ask(
-                    caption=f"/{name} compare", photo=PHOTO,
-                    reply_to_message=message(caption="A caption", sender=MEMBER, document=PICTURE),
+                    caption=f"/{name} compare", **PHOTO,
+                    reply_to_message=message(caption="A caption", sender=MEMBER, **PICTURE),
                 )
                 picture, photo = data_url("image/png", PNG), data_url("image/jpeg", JPEG)
                 if "chat" in name:
@@ -83,7 +76,7 @@ class RequestTests(AITestCase):
         await self.start()
         for name, service in self.only_openai().items():
             with self.subTest(name):
-                await self.ask(f"/{name} describe", reply_to_message=message(photo=PHOTO))
+                await self.ask(f"/{name} describe", reply_to_message=message(**PHOTO))
                 photo = data_url("image/jpeg", JPEG)
                 self.assertEqual(self.sent(service)[1][0], {"role": "user", "content": [
                     {"type": "image_url", "image_url": {"url": photo}} if "chat" in name

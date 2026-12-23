@@ -22,6 +22,7 @@ def make_services(bot, **others) -> Services:
         "administrators": Administrators(bot),
         "http": Mock(),
         "redact": str,
+        "paste_url": "",
         "job_queue": Mock(),
         "commands": CommandRule([], "whale_bot"),
         "enabled": [],

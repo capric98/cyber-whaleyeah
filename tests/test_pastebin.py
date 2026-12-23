@@ -19,7 +19,7 @@ class PastebinTests(AIPluginTestCase):
 
         self.respond = respond
         answer = "长" * (RICH_MESSAGE_MAX_LENGTH + 1)
-        for command in ["openai", "gemini"]:
+        for command in ["openai"]:
             with self.subTest(command=command), self.assertLogs("whaleyeah.plugins", "DEBUG") as logs:
                 self.assertEqual(await self.ask(command, answer), ["https://shz.al/a/paste-name"])
                 # Whoever can read the log must not be able to open the answer.

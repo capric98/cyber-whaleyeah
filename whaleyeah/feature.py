@@ -41,7 +41,7 @@ from .tg.delivery import Delivery
 # None: not a feature yet, see _add_legacy() in app.py.
 PLUGINS: dict[str, str | None] = {
     "chatterbox": "debug.chatterbox",
-    "gemini": None,
+    "gemini": "ai.gemini",
     "inlineexample": "debug.inlineexample",
     "openai": None,
     "openai_compatible": None,
@@ -74,6 +74,7 @@ class Services:
     administrators: Administrators
     http: httpx.AsyncClient  # Pass headers and a time limit with each request.
     redact: Redactor  # for error texts that go to a chat
+    paste_url: str  # the service for very long texts; empty: send a file instead
     job_queue: JobQueue[Any]  # to do something once, later
     commands: CommandRule  # tells which messages are commands that the bot answers
     enabled: list[str]  # what /help lists; complete when the bot receives updates

@@ -1,4 +1,4 @@
-"""Run /openai and /gemini with fake answers and a fake web server."""
+"""Run /openai with fake answers and a fake web server."""
 
 from functools import partial
 from types import SimpleNamespace
@@ -9,30 +9,10 @@ import httpx
 
 from fake_features import make_services
 from fake_telegram import TOKEN
-from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
 
 
 FILE_URL = f"https://api.telegram.org/file/bot{TOKEN}/photos/file_1.jpg"
-
-
-class GeminiAnswer:
-    """The event stream of an Interactions API response."""
-
-    def __init__(self, text):
-        self.text = text
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *error):
-        pass
-
-    async def __aiter__(self):
-        yield {"event_type": "step.start", "index": 0, "step": {"type": "model_output"}}
-        yield {"event_type": "step.delta", "index": 0, "delta": {"type": "text", "text": self.text}}
-        yield {"event_type": "step.stop", "index": 0}
-        yield {"event_type": "interaction.completed", "interaction": {"id": "1", "status": "completed"}}
 
 
 class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
@@ -46,7 +26,6 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
             patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
             patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.reply_rich_message", self.reply_rich),
-            patch("whaleyeah.plugins.gemini.gemini_bot.reply_rich_message", self.reply_rich),
         ]:
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -59,22 +38,15 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
         )
         services = make_services(telegram)
         config = {"api_key": "test-key", "model": "test-model", "whitelist_chat": [-101]}
-        if command == "openai":
-            with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):
-                bot = OpenAICompatibleBot(config, services)
+        with patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.AsyncOpenAI"):
+            bot = OpenAICompatibleBot(config, services)
 
-            async def stream(messages):
-                if isinstance(answer, Exception):
-                    raise answer
-                yield answer
+        async def stream(messages):
+            if isinstance(answer, Exception):
+                raise answer
+            yield answer
 
-            bot._stream_response_text = stream
-        else:
-            with patch("whaleyeah.plugins.gemini.gemini_bot.genai.Client"):
-                bot = GeminiBot(config, services)
-            bot.client.aio.interactions.create = AsyncMock(side_effect=[
-                answer if isinstance(answer, Exception) else GeminiAnswer(answer),
-            ])
+        bot._stream_response_text = stream
 
         picture = SimpleNamespace(
             width=10, file_size=10, get_file=AsyncMock(return_value=SimpleNamespace(file_path=FILE_URL)),
