@@ -59,9 +59,9 @@ class ImportTests(ImportTestCase):
         )
         self.assertEqual(report, [
             "The export contains 9 messages:", "3 new", "1 left out: service messages",
-            "1 left out: that the version of Telegram Desktop could not export", "1 left out: forwarded",
+            "1 left out: forwarded",
             "1 left out: sent by a bot, as a channel or as the group itself", "1 left out: that are commands for this bot",
-            "1 left out: without text or caption",
+            "1 left out: without text or caption", "1 left out: that the version of Telegram Desktop could not export",
         ])
         self.assertEqual(self.stored("chat_id, message_id, kind, text, recorded, revision"), [
             (GROUP_ID, 1, "text", "hello", False, 1), (GROUP_ID, 2, "text", "看 example.com", False, 1),
@@ -77,7 +77,7 @@ class ImportTests(ImportTestCase):
         )
         self.assertEqual(report, [
             "The export contains 5 messages:", "1 new", "2 with another text or kind than before",
-            "1 newer than before, but with the same text", "1 not better than what is stored",
+            "1 newer than before, but with the same text", "1 for which this or a better version is stored already",
         ])
         self.assertEqual(self.stored(), [(1, "old"), (2, "new"), (3, ""), (4, "old"), (5, "edit"), (6, "more")])
         self.assertEqual(self.stored("revision"), [(2,), (2,), (2,), (1,), (1,), (2,)])

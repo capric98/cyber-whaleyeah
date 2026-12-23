@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Collection, Iterable
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
+from enum import Enum
 from os import PathLike
 from typing import Any, BinaryIO
 
@@ -26,7 +27,7 @@ OUTCOMES: dict[Outcome, str] = {
     "new": "new",
     "changed": "with another text or kind than before",
     "same": "newer than before, but with the same text",
-    "kept": "not better than what is stored",
+    "kept": "for which this or a better version is stored already",
 }
 
 
@@ -82,7 +83,7 @@ class Tally:
     """Converts and saves messages, and counts what becomes of them."""
 
     outcomes: Counter[Outcome] = field(default_factory=Counter)
-    left_out: Counter[LeftOut] = field(default_factory=Counter)
+    left_out: Counter[Enum] = field(default_factory=Counter)
     unreadable: list[str] = field(default_factory=list)
 
     @property
@@ -90,9 +91,12 @@ class Tally:
         return self.outcomes.total() + self.left_out.total() + len(self.unreadable)
 
     def convert[T](
-        self, sources: Iterable[T], read: Callable[[T], Version | LeftOut], name: Callable[[T], str],
+        self, sources: Iterable[T], read: Callable[[T], Version | Enum], name: Callable[[T], str],
     ) -> list[Version]:
-        """Return the versions to save. A source of an unexpected form is noted by its name, and does not stop the tool."""
+        """Return the versions to save, and count the reasons for which the others are left out.
+
+        A source of an unexpected form is noted by its name, and does not stop the tool.
+        """
         versions = []
         for source in sources:
             try:
@@ -123,7 +127,7 @@ class Tally:
     def report(self) -> str:
         lines = [
             *[(self.outcomes[outcome], text) for outcome, text in OUTCOMES.items()],
-            *[(self.left_out[reason], f"left out: {reason.value}") for reason in LeftOut],
+            *[(number, f"left out: {reason.value}") for reason, number in self.left_out.most_common()],
             (len(self.unreadable), f"cannot be read: {id_list(self.unreadable)}"),
         ]
         return "\n".join([f"{number:>12,} {text}" for number, text in lines if number])
