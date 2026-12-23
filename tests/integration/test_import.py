@@ -70,6 +70,11 @@ class ImportTests(ImportTestCase):
         for shown in ("hello", "看", "Member", "Group"):
             self.assertNotIn(shown, self.output.getvalue())
 
+    async def test_names_stay_as_they_are(self):
+        """The bot stores them with their spaces too, and the check compares every character."""
+        await self.import_messages(exported(1, "hello", **{"from": " Member  Last "}))
+        self.assertEqual(self.stored("sender_name"), [(" Member  Last ",)])
+
     async def test_newer_import(self):
         await self.import_messages(*[exported(number, "old") for number in (1, 2, 3, 4)], exported(5, "edit", **edited(500)))
         report = await self.import_messages(

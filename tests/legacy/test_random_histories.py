@@ -25,6 +25,9 @@ from whaleyeah.tg.commands import CommandRule
 ROUNDS = 40
 MESSAGES = 25
 NEVER = float("-inf")
+# Nothing may take the spaces for unneeded. The check compares the names, and the model does not know them.
+SENDER = MEMBER | {"first_name": " Member ", "last_name": " Last "}
+EXPORTED_NAME = " Member   Last "
 
 
 class Sent(NamedTuple):
@@ -93,7 +96,7 @@ class RandomHistoryTests(MoveTestCase):
         return [sent for sent in versions if self.random.random() < share]
 
     async def do_import(self, export):
-        messages = [exported(sent.message_id, sent.text, **(
+        messages = [exported(sent.message_id, sent.text, **{"from": EXPORTED_NAME}, **(
             {"edited_unixtime": str(int(sent.edited))} if sent.edited > NEVER else {})) for sent in export]
         self.random.shuffle(messages)
         self.export(*messages)
@@ -109,7 +112,7 @@ class RandomHistoryTests(MoveTestCase):
     @staticmethod
     def received(sent):
         edit = {"kind": "edited_message", "edit_date": int(sent.edited)} if sent.edited > NEVER else {}
-        return recorded(sent.text, update_id=sent.update_id, message_id=sent.message_id, sender=MEMBER, **edit)
+        return recorded(sent.text, update_id=sent.update_id, message_id=sent.message_id, sender=SENDER, **edit)
 
     def assert_like(self, model):
         rows = self.query("SELECT message_id, extract(epoch FROM edited_at)::float8, recorded, revision, text FROM messages")
