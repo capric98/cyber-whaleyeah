@@ -21,6 +21,7 @@ def make_services(bot, **others) -> Services:
         "delivery": Delivery(bot),
         "administrators": Administrators(bot),
         "http": Mock(),
+        "database": Mock(),
         "redact": str,
         "paste_url": "",
         "job_queue": Mock(),

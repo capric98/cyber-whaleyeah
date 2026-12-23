@@ -5,7 +5,7 @@ import json
 import logging
 from pathlib import Path
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fake_server import start_server
 from fake_telegram import FakeTelegram
@@ -22,17 +22,17 @@ REFUSED = [
 
 class WebhookSecretTests(unittest.TestCase):
     def assert_refused(self, **settings):
-        run, database = Mock(), Mock()
+        run, check_status = Mock(), AsyncMock()
         with (
             patch("whaleyeah.feature.import_module") as load_plugin,
             self.assertRaises(SystemExit) as stopped,
         ):
-            start_server(run, init_database=database, plugins=PLUGINS, **settings)
+            start_server(run, check_status=check_status, plugins=PLUGINS, **settings)
         # Python prints a text to stderr and exits with status 1.
         message = stopped.exception.code
         self.assertIsInstance(message, str)
         self.assertIn("openssl rand -hex 32", message)
-        for mock in [run, database, load_plugin]:
+        for mock in [run, check_status, load_plugin]:
             mock.assert_not_called()
         return message
 
@@ -47,13 +47,13 @@ class WebhookSecretTests(unittest.TestCase):
     def test_webhook_checks_the_configured_secret(self):
         for secret in ["0123456789abcdef" * 4, "A-z_9", "x", "x" * 256]:
             with self.subTest(secret=secret):
-                run, database = Mock(), Mock()
+                run, check_status = Mock(), AsyncMock()
                 with patch("whaleyeah.feature.import_module", wraps=import_module) as load_plugin:
-                    start_server(run, init_database=database, plugins=PLUGINS, **WEBHOOK, secret=secret)
+                    start_server(run, check_status=check_status, plugins=PLUGINS, **WEBHOOK, secret=secret)
                 self.assertEqual(run.call_args.kwargs["secret_token"], secret)
                 self.assertEqual(run.call_args.kwargs["webhook_url"], WEBHOOK["webhook"])
                 # So that the checks in assert_refused() can fail.
-                database.assert_called_once()
+                check_status.assert_awaited_once()
                 load_plugin.assert_any_call(".features.saucenao", "whaleyeah")
 
     def test_log_hides_the_secret_of_a_webhook_only(self):

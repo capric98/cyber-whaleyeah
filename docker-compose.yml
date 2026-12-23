@@ -13,7 +13,7 @@ services:
     volumes:
       - ./etc/config.json:/config.json:ro
     depends_on:
-      whaleyeah-mongodb:
+      whaleyeah-postgres:
         condition: service_healthy
         restart: true
     stop_grace_period: 2m

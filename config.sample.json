@@ -6,7 +6,7 @@
     "webhook": "https://bot.domain.io/path",
     "secret": "<REPLACE with the output of: openssl rand -hex 32>",
     "database": {
-        "uri": "mongodb://whaleyeah-mongodb:27017",
+        "uri": "postgresql://whaleyeah@whaleyeah-postgres/whaleyeah",
         "db_name": "whaleyeah",
         "IWAKU_GROUP_ID": -1001145141919810
     },

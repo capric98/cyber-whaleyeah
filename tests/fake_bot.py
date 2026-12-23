@@ -12,7 +12,7 @@ import httpx
 import httpx2
 
 from fake_database import FakeHistory
-from fake_server import built_applications, configured
+from fake_server import built_applications, configured, without_postgres
 from fake_telegram import ADMIN, FakeTelegram, message
 from whaleyeah import app
 from whaleyeah.__main__ import prepare
@@ -38,6 +38,7 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         mongo = Mock()
         mongo.get_database("whaleyeah").get_collection = {"history": self.history, "tokens": Mock()}.__getitem__
         for patcher in [
+            without_postgres(),
             patch("whaleyeah.database.AsyncIOMotorClient", return_value=mongo),
             patch.dict(mob.__dict__),
             patch.object(delivery, "_CHAT_MESSAGE_GAP", 0.0),

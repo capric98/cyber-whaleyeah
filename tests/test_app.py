@@ -12,7 +12,7 @@ from telegram.request import HTTPXRequest
 
 from fake_bot import BotTestCase
 from fake_features import EchoSettings, create_echo, known_feature
-from fake_server import configured
+from fake_server import FakeDatabase, configured
 from fake_telegram import GROUP, flood, message, shown
 from whaleyeah import app
 from whaleyeah.__main__ import main, prepare
@@ -24,7 +24,7 @@ from whaleyeah.tg.commands import NON_ASCII, Command
 
 WEBHOOK = {"webhook": "https://bot.example.com/path", "listen": "127.0.0.1:8443", "secret": "webhook-password"}
 # What closes when the bot stops, after the updater and the handlers.
-RESOURCES = ["second", "first", "administrators", "application", "connection", "connection", "HTTP client"]
+RESOURCES = ["second", "first", "administrators", "application", "connection", "connection", "HTTP client", "database"]
 
 
 def stop_the_bot():
@@ -44,6 +44,7 @@ class StartAndStopTests(BotTestCase):
             (Application, "shutdown", "application"),
             (HTTPXRequest, "shutdown", "connection"),
             (httpx.AsyncClient, "__aexit__", "HTTP client"),
+            (FakeDatabase, "__aexit__", "database"),
         ]:
             self.enterContext(patch.object(owner, method, self.recorded(name, getattr(owner, method))))
         for name in ["first", "second"]:
@@ -71,6 +72,7 @@ class StartAndStopTests(BotTestCase):
 
     def fail_program(self, **settings):
         """Run the program, which has to fail, and return what it logged."""
+        self.telegram.on_poll = stop_the_bot  # If it does not fail, do not wait for it forever.
         with self.assertRaises(SystemExit) as stopped:
             self.run_program(**settings)
         self.assertEqual(stopped.exception.code, 1)
@@ -96,8 +98,8 @@ class StartAndStopTests(BotTestCase):
     def test_failed_start_closes_what_was_opened(self):
         broken = {"side_effect": RuntimeError("out of order")}
         for name, patcher, closed in [
-            ("database", patch.object(app, "init_database_indexes", **broken), []),
-            ("bot", patch.object(app, "build_application", **broken), ["HTTP client"]),
+            ("database", patch.object(app, "check_status", **broken), ["database"]),
+            ("bot", patch.object(app, "build_application", **broken), ["HTTP client", "database"]),
             ("jobs", patch.object(JobQueue, "start", **broken), RESOURCES),
         ]:
             with self.subTest(name), patcher:

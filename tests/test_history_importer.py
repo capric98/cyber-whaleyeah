@@ -63,8 +63,8 @@ class CommandTests(unittest.TestCase):
         ):
             output, log = io.StringIO(), io.StringIO()
             with (
-                self.subTest(options), configured(FakeTelegram(), log) as config, contextlib.redirect_stdout(output),
-                self.assertRaises(SystemExit) as end,
+                self.subTest(options), configured(FakeTelegram(), log, database={"uri": "mongodb://db"}) as config,
+                contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as end,
             ):
                 main(["import-history", "-c", str(config), *options, "result.json"])
             self.assertEqual((end.exception.code, log.getvalue()), (1, ""))

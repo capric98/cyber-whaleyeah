@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from typing import Any
 
 import httpx
+import psycopg
 from telegram import Update
 from telegram.error import TelegramError
 from telegram.ext import Application, Updater
@@ -15,6 +16,8 @@ from telegram.ext import Application, Updater
 from .config import Redactor, Settings, WebhookSettings
 from .database import init_database, init_database_indexes
 from .feature import Entry, Services
+from .storage.database import Database
+from .storage.status import NotReady, check_address, check_status
 from .tg.access import Administrators
 from .tg.commands import NON_ASCII, CommandHandler, CommandRule
 from .tg.delivery import Delivery
@@ -34,6 +37,7 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
         asyncio.get_running_loop().add_signal_handler(signum, stop.set)
 
     async with AsyncExitStack() as resources:  # closes in reverse order, also if the start fails
+        database = await open_database(settings.database.uri.get_secret_value(), resources)
         init_database({
             "uri": settings.database.uri.get_secret_value(),
             "db_name": settings.database.db_name,
@@ -49,6 +53,7 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
             delivery=Delivery(application.bot),
             administrators=await resources.enter_async_context(Administrators(application.bot)),
             http=http,
+            database=database,
             redact=redact,
             paste_url=settings.paste_url,
             job_queue=application.job_queue,
@@ -59,6 +64,22 @@ async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) ->
             await add_feature(application, entry, services, resources)
         await resources.enter_async_context(receiving(application, settings, stop))
         await stop.wait()
+
+
+async def open_database(address: str, resources: AsyncExitStack) -> Database:
+    """Open the database if the bot may start with it. Otherwise raise NotReady, which tells the owner what to do."""
+    check_address(address)
+    try:
+        database = await resources.enter_async_context(Database(address))
+        await check_status(database)
+    except (ValueError, TimeoutError, psycopg.OperationalError) as error:
+        reason = " ".join(str(error).split()) or "it does not answer"
+        raise NotReady(
+            f"The database that database.uri in the configuration names cannot be used: {reason}. "
+            "Check this address, whether PostgreSQL is running, and the password. The bot takes it from the environment variable "
+            "PGPASSWORD, which docker-compose.yml sets to POSTGRES_PASSWORD from the file .env."
+        ) from None
+    return database
 
 
 def answered_commands(entries: Sequence[Entry]) -> frozenset[str | NON_ASCII]:

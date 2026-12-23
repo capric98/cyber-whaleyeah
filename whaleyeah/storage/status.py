@@ -49,9 +49,11 @@ def check_address(address: str) -> None:
     """Refuse to start the bot with the address of the old database."""
     if names_mongodb(address):
         raise NotReady(
-            "database.uri in the configuration still names MongoDB, which this version does not use any more. Move the "
-            'history to PostgreSQL first: "python -m whaleyeah.legacy.history --help" tells how. Then set database.uri to '
-            "the address of PostgreSQL."
+            "database.uri in the configuration still names MongoDB, but this version keeps the history in PostgreSQL. Move the "
+            "history first. This command explains how: docker compose run --rm --no-deps whaleyeah python -m "
+            "whaleyeah.legacy.history --help. Then set database.uri to the address of PostgreSQL, such as "
+            "postgresql://whaleyeah@whaleyeah-postgres/whaleyeah. Nothing has changed so far: the version of the bot that ran "
+            "before still works with this configuration."
         )
 
 

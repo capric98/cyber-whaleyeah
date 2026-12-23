@@ -10,6 +10,7 @@ from . import app
 from .config import Redactor, Settings, load_settings, set_up_log
 from .feature import Entry, read_entries
 lazy from .features.history.importer import import_history
+from .storage.status import NotReady
 from .tg.commands import CommandRule
 lazy from .tool import history_database, own_id, run_tool
 
@@ -57,6 +58,9 @@ def run_bot(path: str | PathLike[str]) -> None:
     settings, entries, redact = prepare(path)
     try:
         asyncio.run(app.run(settings, entries, redact))
+    except NotReady as reason:
+        logger.critical(f"The bot does not start. {reason}")
+        raise SystemExit(1) from None
     except Exception:
         # Python would print the traceback itself, past the redaction. The error for a token that Telegram rejects
         # contains the whole token.
