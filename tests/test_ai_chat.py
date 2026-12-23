@@ -616,9 +616,11 @@ class LongAnswerTests(ChatTestCase):
 
         self.websites["shz.al"] = serve
         for paste_url, response, problem in [
-            ("", None, None), (None, None, None), ("https://shz.al/", httpx.Response(500), "500"),
-            ("https://shz.al/", httpx.Response(200, json={}), "url"),
-            ("https://shz.al/", httpx.ReadTimeout(""), "ReadTimeout"),  # has no text
+            ("", None, None), (None, None, None), ("https://shz.al/", httpx.Response(500), "HTTPStatusError 500"),
+            ("https://shz.al/", httpx.Response(302, headers={"Location": "/a/paste-name"}), "HTTPStatusError 302"),
+            ("https://shz.al/?access=paste-access", httpx.Response(401), "HTTPStatusError 401"),
+            ("https://shz.al/", httpx.Response(200, json={}), "KeyError"),
+            ("https://shz.al/", httpx.ReadTimeout(""), "ReadTimeout"),
         ]:
             await self.start_bot(
                 paste_url=paste_url, plugins={name: service.options for name, service in self.services.items()},
@@ -632,7 +634,9 @@ class LongAnswerTests(ChatTestCase):
                     self.assertEqual((file_name, content.decode()), ("answer.md", "长" * 32769))
                     self.assertEqual(len(self.pastes), 1 if paste_url else 0)
                     if problem:
-                        self.assertRegex(self.log.getvalue(), rf"\[WARNING\][^\n]*could not upload[^\n]*{problem}")
+                        self.assertRegex(self.log.getvalue(), rf"\[WARNING\][^\n]*could not upload[^\n]*: {problem}\n")
+                    for secret in ["paste-name", "paste-access"]:  # what opens the answer or the service
+                        self.assertNotIn(secret, self.log.getvalue())
                     await self.ask(f"/{name} more", reply_to_message=self.delivered[-1])
                     self.assertEqual(service.turns()[0], ("user", "hi"))
             await self.stop_bot()

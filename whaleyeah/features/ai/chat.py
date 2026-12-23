@@ -13,6 +13,7 @@ from contextlib import aclosing
 from dataclasses import asdict
 from typing import Annotated
 
+import httpx
 from pydantic import BeforeValidator, Field, SecretStr
 from telegram import Message
 from telegram.constants import MessageLimit
@@ -229,7 +230,9 @@ class _Chat:
             try:
                 link = await paste.upload(text, title, address=address, http=self._services.http)
             except Exception as error:
-                logger.warning(f"could not upload a long answer, sending a file: {self._describe(error)}")
+                # Its text may contain the link to the answer, or a secret in the address of the service.
+                status = f" {error.response.status_code}" if isinstance(error, httpx.HTTPStatusError) else ""
+                logger.warning(f"could not upload a long answer, sending a file: {type(error).__name__}{status}")
             else:
                 logger.info("uploaded a long answer to the paste service")
                 return await self._delivery.send(target.chat_id, lambda: target.reply_text(link))
