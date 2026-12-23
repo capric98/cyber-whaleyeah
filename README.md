@@ -34,10 +34,11 @@ Messages from before the bot can be [imported](#import-chat-history).
 
 ### Update an installation with MongoDB
 
-Earlier versions kept the chat history in MongoDB. This version does not start
-before the history has been moved to PostgreSQL. The running bot can stay as it
-is until then. Prepare PostgreSQL with step 2 above, and let the tools explain
-the move:
+Earlier versions kept the chat history in MongoDB. This version does not start as
+long as `database.uri` names MongoDB. Leave it like that until the tools have moved
+the history and checked it: with the address of an empty PostgreSQL, the bot starts
+as a new installation. The running bot can stay as it is until then. Prepare
+PostgreSQL with step 2 above, and let the tools explain the move:
 
 ```bash
 docker compose up -d --wait whaleyeah-postgres
@@ -56,7 +57,8 @@ Docker, name another file with `-c FILE`.
 The bot checks its configuration when it starts. After a mistake at the top
 level or in `database` it does not start, and names all such mistakes at once.
 A mistake in an entry of `plugins` or `jobs` disables only that entry, with a
-warning in the log.
+warning in the log. A key that the bot does not know is ignored, also with a
+warning, but next to the `type` of a job it counts as a mistake.
 `plugins` and `jobs` may be left out. The former options `markdown_customize`
 and `database.use_text_search` no longer have any effect. Keys that start with
 `↓` are notes for the reader.
@@ -71,6 +73,11 @@ one with `openssl rand -hex 32`. Telegram allows 1 to 256 characters out of
 `A-Z`, `a-z`, `0-9`, `_` and `-`. The bot refuses to start if the secret is
 missing, invalid or the value from `config.sample.json`. Polling mode, without
 `webhook`, needs no secret.
+
+Telegram sends updates only to an HTTPS address, but the bot itself speaks plain
+HTTP. So a webhook needs a web server in front, which forwards its address to
+`127.0.0.1:10000`. Compose opens this port to the same computer alone, and expects
+`0.0.0.0:10000` in `listen`.
 
 Use `control.sh` to control the bot after the initial deployment:
 
