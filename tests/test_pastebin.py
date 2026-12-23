@@ -5,7 +5,7 @@ import unittest
 import httpx
 
 from fake_ai_plugins import AIPluginTestCase
-from whaleyeah.rich_message import RICH_MESSAGE_MAX_LENGTH
+from whaleyeah.tg.rich_text import RICH_MESSAGE_MAX_LENGTH
 
 
 class PastebinTests(AIPluginTestCase):

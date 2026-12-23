@@ -5,7 +5,7 @@ from typing import Literal, Set
 import httpx
 from telegram import Message
 from humanfriendly import format_size
-from whaleyeah.rich_message import extract_message_text
+from whaleyeah.tg.rich_text import extract_message_text
 
 
 logger = logging.getLogger(__name__)
