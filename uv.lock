@@ -203,7 +203,6 @@ dependencies = [
     { name = "python-telegram-bot" },
     { name = "six" },
     { name = "tornado" },
-    { name = "urllib3" },
 ]
 
 [package.dev-dependencies]
@@ -227,7 +226,6 @@ requires-dist = [
     { name = "python-telegram-bot", specifier = "~=22.8" },
     { name = "six", specifier = "~=1.17.0" },
     { name = "tornado", specifier = "~=6.6.1" },
-    { name = "urllib3", specifier = "~=2.8.0" },
 ]
 
 [package.metadata.requires-dev]
