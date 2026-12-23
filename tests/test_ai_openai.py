@@ -195,10 +195,11 @@ class AnswerTests(OpenAITestCase):
             streamed.stream(streamed.events(Reply())[1], end=[{"type": "response.failed", "response": failed}]),
             streamed.stream([{"type": "response.failed", "response": failed | {"error": None}}]),
         ]
-        whole.replies = [httpx2.Response(200, json=failed)]
+        whole.replies = [httpx2.Response(200, json=answer) for answer in [failed, failed | {"error": None}]]
         self.assertEqual(await self.ask("/responses hi"), ["Hello world\n\n❌ 生成内容时出错:\ntoo busy"])
         self.assertEqual(await self.ask("/responses hi"), ["❌ 生成内容时出错:\nOpenAI streaming error"])
         self.assertEqual(await self.ask("/responses_whole hi"), ["❌ 生成内容时出错:\ntoo busy"])
+        self.assertEqual(await self.ask("/responses_whole hi"), ["❌ 生成内容时出错:\nOpenAI streaming error"])
 
     async def test_stream_may_end_without_a_final_event(self):
         await self.start()
