@@ -64,6 +64,12 @@ def iwaku_plugins_copy(p: dict) -> None:
     plugins_from_server = p
 
 
+def _exported_group_id(group_id: int) -> int:
+    """Return the id Telegram Desktop exports for a group, under which recover.py stores its messages."""
+    supergroup_offset = 10**12
+    return -group_id - supergroup_offset if group_id < -supergroup_offset else -group_id
+
+
 def trim_tokens(tokens: list[str]) -> list[str]:
     results = []
     tmemory = set()
@@ -180,7 +186,17 @@ async def _iwaku_inline_callback(update: Update, context: ContextTypes.DEFAULT_T
             return
 
 
-        filter = {"$text": {"$search": " ".join(query_tokens)}} if mob.use_text_search else {"tokens": {"$all": query_tokens}}
+        # Only administrators of the configured group get here, so search only that group.
+        # Its exported id can also be the id of a user, and thus of a private chat. Only
+        # recover.py stores the chat type "message", which Telegram never uses. Message text
+        # cannot imitate it, because its quotes are escaped in the JSON.
+        filter = {
+            "$or": [
+                {"chat": mob.GROUP_ID},
+                {"chat": _exported_group_id(mob.GROUP_ID), "json": {"$regex": '"type": "message"'}},
+            ],
+        }
+        filter |= {"$text": {"$search": " ".join(query_tokens)}} if mob.use_text_search else {"tokens": {"$all": query_tokens}}
 
         cursor = mob.history.find(filter)
         cursor = cursor.sort("date", -1)

@@ -88,11 +88,20 @@ take precedence.
 
 MongoDB is reachable only through the Compose network at `whaleyeah-mongodb:27017`; its port is not published to the host.
 
+## Search chat history
+
+Administrators of the group in `IWAKU_GROUP_ID` can search its messages through
+inline queries to the bot. The search covers only this group, including its
+imported history. `IWAKU_GROUP_ID` must be the numeric chat id, such as
+`-1001145141919`. The bot refuses to start with anything else, such as an
+@username.
+
 ## Import chat history
 
 `recover.py` adds older messages to the search history from a Telegram Desktop
-export. Export a single chat as JSON, then run the import in a one-off container
-while MongoDB is running:
+export. Import only exports of the group in `IWAKU_GROUP_ID`, since the search
+covers no other chat. Export a single chat as JSON, then run the import in a
+one-off container while MongoDB is running:
 
 ```bash
 MYUID="$(id -u)" MYGID="$(id -g)" docker compose run --rm --no-deps \
