@@ -26,11 +26,14 @@ The final move. Try steps 2 to 5 before, while the old bot runs, but without --f
   1. Stop the old bot: docker compose stop whaleyeah
      If it has a webhook, run the command "pause", so that new messages wait at Telegram.
   2. Export each group in IWAKU_GROUP_ID with Telegram Desktop, completely and in the format JSON.
+     An old export is enough if the old bot has recorded every message since then. But that bot has missed
+     edits that removed a text or caption, or gave one to a message without any. Only a new export
+     corrects these.
   3. python -m whaleyeah.legacy.history copy --to ADDRESS
   4. python -m whaleyeah import-history --to ADDRESS --complete FILE
      Repeat this for the export of each group.
   5. python -m whaleyeah.legacy.history verify --to ADDRESS --final --export FILE
-     With several groups, repeat --export FILE for each one.
+     With several groups, repeat --export FILE for each one. With an old export, add --old-export.
   6. Set database.uri in the configuration to ADDRESS, and start the new bot within an hour:
      docker compose up -d whaleyeah
 
@@ -68,7 +71,13 @@ def main(arguments: Sequence[str] | None = None) -> None:
     )
     verifying.add_argument(
         "--final", action="store_true",
-        help="the old bot has stopped before the export and the copy: if everything matches, the new bot may start within an hour",
+        help="the old bot has stopped before the copy, and before the export if that is a new one: if everything matches, the new bot "
+        "may start within an hour",
+    )
+    verifying.add_argument(
+        "--old-export", action="store_true",
+        help="the export is old, but the old bot has recorded every message since then: newer messages are no reason to refuse; "
+        "edits that removed a text or caption, or gave one to a message without any, stay unknown",
     )
     verifying.add_argument(
         "--skip-sender", metavar="ID", type=int, action="append", default=[], help="the same as for import-history",
@@ -125,7 +134,7 @@ async def run_verify(settings: Settings, options: argparse.Namespace, commands: 
     async with open_source(settings, options) as source, history_database(settings, options.to) as database:
         return await verify(
             source, database, options.export, chats=settings.database.group_ids, commands=commands, bots=bots,
-            final=options.final, accepted=options.unreadable,
+            final=options.final, accepted=options.unreadable, old_export=options.old_export,
         )
 
 

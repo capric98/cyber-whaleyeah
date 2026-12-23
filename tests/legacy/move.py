@@ -58,13 +58,13 @@ class MoveTestCase(DatabaseTestCase):
                 complete=complete,
             ))
 
-    async def verify(self, *exports, chats=(GROUP_ID,), final=False, bots=(), accepted=0):
+    async def verify(self, *exports, chats=(GROUP_ID,), final=False, bots=(), accepted=0, old_export=False):
         """Return whether everything matches. The report is in ``self.report``."""
         with self.captured_output():
             async with old_history(ADDRESS, "whaleyeah") as source:
                 return await verify(
                     source, self.database, exports or [self.path], chats=chats, commands=COMMANDS, bots=[BOT_ID, *bots],
-                    final=final, accepted=accepted,
+                    final=final, accepted=accepted, old_export=old_export,
                 )
 
     @contextlib.contextmanager

@@ -32,8 +32,8 @@ class HelpTests(unittest.TestCase):
         with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
             history(["--help"])
         steps = [
-            "Stop the old bot", "pause", "Export each group", "history copy --to ADDRESS", "import-history --to ADDRESS --complete FILE",
-            "verify --to ADDRESS --final --export FILE", "Set database.uri", "within an hour",
+            "Stop the old bot", "pause", "Export each group", "An old export is enough", "history copy --to ADDRESS", "import-history --to ADDRESS --complete FILE",
+            "verify --to ADDRESS --final --export FILE", "add --old-export", "Set database.uri", "within an hour",
             "postgresql://whaleyeah@whaleyeah-postgres/whaleyeah", "mongodb://whaleyeah-mongodb:27017",
         ]
         self.assertRegex(output.getvalue(), "(?s)" + ".*".join(map(re.escape, steps)))

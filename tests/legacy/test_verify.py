@@ -27,6 +27,13 @@ from whaleyeah.storage.status import NotReady, Status, only_tool
 from whaleyeah.tool import Problem
 
 
+def too_old(number, chat):
+    return (
+        f"- {number} recorded documents are newer than the last message in the export of the chat {chat}, so it is old. Export the chat "
+        "again, or add --old-export if the old bot has recorded every message since then"
+    )
+
+
 class VerifyTestCase(MoveTestCase):
     async def move(self):
         """A small history that contains every kind of row, copied and imported."""
@@ -60,7 +67,7 @@ class DifferenceTests(VerifyTestCase):
             "6 belong into the history", "1 no message, or one that Telegram Desktop does not know", "1 a command, or without text",
             "MongoDB has 7 documents:", "6 belong into the history", "1 imported by the old script",
             "So the tables should have 7 messages: 4 as recorded, 3 as exported.",
-            "1 recorded messages are in no export. They were deleted, or it is not complete: 1",
+            "1 recorded messages are in no export. They are newer, or were deleted, or the export is not complete: 1",
             "The tables have 7 messages. 7 of them are exactly as they should be.",
         )
         self.assertEqual(self.report[-1], "Everything matches. This check was not final, so it does not let the new bot start.")
@@ -343,7 +350,58 @@ class SourceTests(VerifyTestCase):
             await self.import_export()
             self.assertTrue(await self.verify())
             self.assertEqual(await self.verify(final=True), matches)
-        self.assert_reported(f"- 11 recorded messages are newer than the last one in the export of the chat {GROUP_ID}, so it is old")
+        self.assert_reported(too_old(11, GROUP_ID))
+
+    async def move_with_an_old_export(self):
+        """The export ends with message 2, and the bot has recorded 12 messages since then."""
+        self.mongodb.insert(*[recorded("hello", update_id=number, message_id=number) for number in (1, 2, 4, 3, *range(5, 15))])
+        self.export(exported(1, "hello"), exported(2, "hello"))
+        await self.copy()
+        await self.import_export()
+
+    async def test_old_export_that_is_enough(self):
+        await self.move_with_an_old_export()
+        self.assertFalse(await self.verify(final=True))
+        self.assertEqual(self.report[-1], too_old(12, GROUP_ID))
+        newer = (
+            f"12 recorded documents are newer than the last message in the export of the chat {GROUP_ID}. "
+            "The first of them is message 3, sent 2020-01-01 00:03 UTC."
+        )
+        self.assertTrue(await self.verify(old_export=True))
+        self.assert_reported(newer)
+        self.assertIs(await self.status(), Status.UNVERIFIED)
+        self.assertTrue(await self.verify(final=True, old_export=True))
+        self.assert_reported(newer)
+        self.assertIs(await self.status(), Status.READY)
+
+        self.export(exported(14, "hello"))
+        await self.import_export()
+        self.assertTrue(await self.verify(final=True, old_export=True))
+        self.assert_reported(f"0 recorded documents are newer than the last message in the export of the chat {GROUP_ID}.")
+
+    async def test_old_export_excuses_nothing_else(self):
+        """A single other failure is enough to keep the new bot from starting."""
+        async def assert_refused(*failures):
+            self.assertFalse(await self.verify(final=True, old_export=True))
+            self.assertCountEqual([line[2:] for line in self.report if line.startswith("- ")], failures)
+            self.assertIs(await self.status(), Status.UNVERIFIED)
+
+        await self.move_with_an_old_export()
+        self.query("UPDATE messages SET text = 'x' WHERE message_id = 14")
+        await assert_refused("1 messages have another text: 14")
+        self.query("DELETE FROM messages WHERE message_id = 14")
+        await assert_refused("1 messages are missing: 14")
+
+        await self.copy()
+        await self.import_export()
+        self.mongodb.insert({"bad": 1})
+        unreadable = "1 documents or messages cannot be read, but 0 are accepted"
+        await assert_refused(unreadable)
+        self.mongodb.clock = datetime.now(UTC) + timedelta(seconds=1)
+        self.mongodb.insert(recorded("later", update_id=21, message_id=15))
+        await assert_refused(
+            unreadable, "1 documents are newer than the beginning of the copy, so the old bot was still running", "1 messages are missing: 15",
+        )
 
 
 class SeveralChatsTests(VerifyTestCase):
@@ -443,7 +501,22 @@ class SeveralChatsTests(VerifyTestCase):
         await self.move()
         write_export(self.other, [exported(-1, "early two"), exported(1, "two again", **edited(100))], chat_id=self.OTHER)
         self.assertFalse(await self.verify(self.path, self.other, self.new, chats=self.chats, final=True))
-        self.assert_reported(f"- 28 recorded messages are newer than the last one in the export of the chat {self.OTHER}, so it is old")
+        self.assert_reported(too_old(28, self.OTHER))
+        await self.copy(chats=self.chats)
+        for export in (self.path, self.other, self.new):
+            await self.import_export(export, chats=self.chats)
+        options = {"chats": self.chats, "final": True, "old_export": True}
+        self.assertTrue(await self.verify(self.path, self.other, self.new, **options), self.report)
+        self.assert_reported(
+            f"0 recorded documents are newer than the last message in the export of the chat {GROUP_ID}.",
+            f"28 recorded documents are newer than the last message in the export of the chat {self.OTHER}. "
+            "The first of them is message 2, sent 2020-01-01 00:02 UTC.",
+        )
+        self.assertFalse(await self.verify(self.path, self.new, **options))
+        self.assert_reported(f"- MongoDB has messages of the chat {self.OTHER}, but there is no export of it")
+        self.query("UPDATE messages SET text = 'x' WHERE chat_id = %s AND message_id = 29", self.OTHER)
+        self.assertFalse(await self.verify(self.path, self.other, self.new, **options))
+        self.assert_reported("- 1 messages have another text: 29")
 
 
 class OldBotTests(VerifyTestCase):
@@ -733,8 +806,9 @@ class NewBotTests(VerifyTestCase):
                 self.assert_reported(f"- 1 messages {reason}: {message_id}")
                 self.query(f"UPDATE messages SET {column} = '{before}' WHERE message_id = {message_id}")
         self.query("DELETE FROM messages WHERE message_id = 3")
-        self.assertFalse(await self.verify())
-        self.assert_reported("- 1 messages are missing: 3")
+        for options in ({}, {"final": True, "old_export": True}):
+            self.assertFalse(await self.verify(**options))
+            self.assert_reported("- 1 messages are missing: 3")
 
 
 class TablesTests(VerifyTestCase):
@@ -844,3 +918,15 @@ class CommandTests(VerifyTestCase):
         )
         self.assertEqual(code, 0, output)
         self.assertIn("The export of the chat -1002 has 1 messages.", output)
+
+        self.mongodb.insert(*[recorded("later", update_id=number, message_id=number) for number in range(5, 16)])
+        await self.copy()
+        await self.import_export(bots=[99])
+        options = ["--skip-sender", "99", "--unreadable", "1", "--final"]
+        code, output = await asyncio.to_thread(run, *options)
+        self.assertEqual(code, 1)
+        self.assertIn(too_old(11, GROUP_ID), output)
+        code, output = await asyncio.to_thread(run, *options, "--old-export")
+        self.assertEqual(code, 0, output)
+        self.assertIs(await self.status(), Status.READY)
+        self.assertIn("The first of them is message 5, sent 2020-01-01 00:05 UTC.\n", output)

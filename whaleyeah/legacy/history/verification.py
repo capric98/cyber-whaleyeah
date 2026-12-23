@@ -43,11 +43,13 @@ COLUMNS = {
 async def verify(
     source: OldHistory, database: Database, exports: Collection[str | PathLike[str]], *, chats: Collection[int],
     commands: Collection[str | NON_ASCII], bots: Collection[int], final: bool, accepted: int = 0,
+    old_export: bool = False,
 ) -> bool:
     """Compare the tables with MongoDB and the exports. If everything matches and this is final, let the new bot start.
 
     An export contains one chat. Every configured chat that MongoDB knows needs one, because the old bot has missed messages.
     ``accepted`` is the number of documents and exported messages that cannot be read, if the owner has looked at them.
+    With ``old_export`` the exports may be old, because the owner knows that the old bot has recorded everything since then.
     """
     async with only_tool(database) as tool:
         if final:  # Should this check stop halfway, an earlier one no longer counts.
@@ -57,7 +59,7 @@ async def verify(
         for path in exports:
             await sources.read_export(path)
         await sources.read_documents(source)
-        failures = sources.failures(accepted, final)
+        failures = sources.failures(accepted, final, old_export)
         async with tables_at_one_moment(database) as tables:
             used = UsedTables(commands) if status is Status.IN_USE else None
             failures += await _compare(tables, sources.expectation, used, final=final)
@@ -94,7 +96,7 @@ class _Sources:
         self._undelivered = 0
         self._recorded: Counter[int] = Counter()  # documents that belong into the history, by chat
         self._recent = 0
-        self._newer_than_the_export: Counter[int] = Counter()  # by chat
+        self._newer_than_the_export: dict[int, tuple[int, Seen]] = {}  # how many documents, and the first message, by chat
         self._old_imports = Ids()  # those that no export has
         self._early_old_imports = Ids()
         self._senders: Counter[int] = Counter()  # of the exported messages that belong into the history
@@ -186,7 +188,8 @@ class _Sources:
         self._recorded[seen.chat] += 1
         self._recent += recent
         if seen.chat in self._exported and seen.id > self._exported[seen.chat][1].id:
-            self._newer_than_the_export[seen.chat] += 1
+            number, first = self._newer_than_the_export.get(seen.chat, (0, seen))
+            self._newer_than_the_export[seen.chat] = number + 1, seen if seen.id < first.id else first
         return KEPT
 
     def _add_old_import(self, chat: int, message_id: int) -> None:
@@ -202,7 +205,7 @@ class _Sources:
         inserted_at = getattr(document["_id"], "generation_time", None)
         return max(inserted_at.timestamp() if inserted_at else 0, seen.edited) >= self._copied_at
 
-    def failures(self, accepted: int, final: bool) -> list[str]:
+    def failures(self, accepted: int, final: bool, old_export: bool) -> list[str]:
         """What could make the tables match although something is missing."""
         without_export = [chat for chat in self._chats if chat not in self._exported]
         for lacking, chats in (
@@ -227,9 +230,16 @@ class _Sources:
             )
         if final and self._recent:
             failures.append(f"{self._recent:,} documents are newer than the beginning of the copy, so the old bot was still running")
-        for chat, number in self._newer_than_the_export.items():
-            if final and number > NEWER_THAN_THE_EXPORT:
-                failures.append(f"{number:,} recorded messages are newer than the last one in the export of the chat {chat}, so it is old")
+        for chat in self._exported:
+            number, first = self._newer_than_the_export.get(chat, (0, None))
+            newer = f"{number:,} recorded documents are newer than the last message in the export of the chat {chat}"
+            if old_export:
+                say(f"{newer}. The first of them is message {_when(first)}." if first else f"{newer}.")
+            elif final and number > NEWER_THAN_THE_EXPORT:
+                failures.append(
+                    f"{newer}, so it is old. Export the chat again, or add --old-export if the old bot has recorded every message "
+                    "since then"
+                )
         return failures
 
 
@@ -278,7 +288,10 @@ def _say_expectation(expectation: Expectation) -> None:
             not_exported.add(message_id)
     say(f"So the tables should have {recorded + exported:,} messages: {recorded:,} as recorded, {exported:,} as exported.")
     if not_exported:
-        say(f"{len(not_exported):,} recorded messages are in no export. They were deleted, or it is not complete: {not_exported}")
+        say(
+            f"{len(not_exported):,} recorded messages are in no export. They are newer, or were deleted, or the export is not "
+            f"complete: {not_exported}"
+        )
 
 
 def _is_older(state: State, wanted: State) -> bool:
