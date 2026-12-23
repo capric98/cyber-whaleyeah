@@ -3,22 +3,47 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: ./control.sh [restart|build|logs|status] [--no-logs]
+Usage: ./control.sh [restart|build|logs|status|backup] [--no-logs]
 
 Commands:
   restart  Restart the existing bot container (default).
   build    Rebuild the image and apply it to the bot container.
   logs     Follow the last 100 lines of bot logs.
   status   Show all service containers, including stopped ones.
+  backup   Save a dump of PostgreSQL in data/backup.
 
 Options:
   --no-logs  Return after restart/build without following logs.
   -h, --help Show this help.
 
 Restart and build affect only the bot. MongoDB must already be running and
-healthy before build. MYUID/MYGID default to the current account's UID/GID;
+healthy before build. Backup needs only PostgreSQL, and works while the bot
+runs. Compose needs POSTGRES_PASSWORD in .env for every command; README.md
+shows how to create it. MYUID/MYGID default to the current account's UID/GID;
 export them before running this script to use different IDs.
 EOF
+}
+
+# Save a dump of PostgreSQL. It gets its final name only when it is complete.
+backup() {
+    umask 077
+    mkdir -p data/backup
+    dump="data/backup/whaleyeah-$(date +%Y%m%d-%H%M%S).dump"
+    # noclobber refuses the file of another backup that started in the same second.
+    (set -o noclobber; : > "$dump.part")
+    trap 'rm -f -- "$dump.part"' EXIT
+    # Without this, Ctrl+C would not end the script if docker handles it and reports success.
+    trap 'exit 130' INT
+    if [[ -e "$dump" ]]; then
+        printf '%s already exists.\n' "$dump" >&2
+        exit 1
+    fi
+    if ! docker compose exec -T whaleyeah-postgres pg_dump -Fc -U whaleyeah -d whaleyeah >> "$dump.part"; then
+        printf '%s\n' 'The backup failed. No dump was saved.' >&2
+        exit 1
+    fi
+    mv -- "$dump.part" "$dump"
+    printf 'Saved %s\n' "$PWD/$dump"
 }
 
 action=restart
@@ -38,7 +63,7 @@ done
 
 case "$action" in
     help) usage; exit 0 ;;
-    restart|build|logs|status) ;;
+    restart|build|logs|status|backup) ;;
     *) printf 'Unknown command: %s\n' "$action" >&2; usage >&2; exit 2 ;;
 esac
 
@@ -63,6 +88,7 @@ case "$action" in
     build) docker compose up -d --build --no-deps whaleyeah ;;
     logs) exec docker compose logs --tail 100 --follow whaleyeah ;;
     status) exec docker compose ps --all ;;
+    backup) backup; exit ;;
 esac
 
 if [[ "$follow_logs" == true ]]; then

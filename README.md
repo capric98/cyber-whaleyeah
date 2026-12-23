@@ -68,6 +68,7 @@ Use `control.sh` to control the bot after the initial deployment:
 | `./control.sh build --no-logs` | Rebuild and apply the bot image, then return. |
 | `./control.sh logs` | Follow the last 100 lines of bot logs. |
 | `./control.sh status` | Show all service containers, including stopped ones. |
+| `./control.sh backup` | Save a dump of PostgreSQL in `data/backup`. |
 | `./control.sh --help` | Show command help. |
 
 `--no-logs` also works with `restart`. Restart and build target only the bot;
@@ -163,6 +164,45 @@ docker compose exec whaleyeah-postgres psql -U postgres -c '\password whaleyeah'
 Then write the same password into `.env`, in single quotes if it contains more than
 letters and digits, and run `docker compose up -d` to hand it to the bot.
 
+### Back up PostgreSQL
+
+`./control.sh backup` saves the database as
+`data/backup/whaleyeah-<date>-<time>.dump`. The bot can keep running. The dump
+does not contain the chat history, which is in MongoDB. A backup that fails exits
+with an error and leaves no file. Old dumps are never deleted. This line for
+`crontab -e` makes a backup every night, and cron mails only errors. cron looks for
+`docker` only in `/usr/bin` and `/bin`; set `PATH` in the crontab if it is elsewhere:
+
+```
+30 4 * * * /path/to/cyber-whaleyeah/control.sh backup > /dev/null
+```
+
+### Restore a dump
+
+Restore into a new, empty database first, so that nothing is lost if it fails:
+
+```bash
+docker compose exec -T whaleyeah-postgres createdb -U postgres -O whaleyeah whaleyeah_restored
+docker compose exec -T whaleyeah-postgres pg_restore -U whaleyeah -d whaleyeah_restored \
+    --single-transaction < data/backup/whaleyeah-20261223-043000.dump
+```
+
+If `pg_restore` reports an error, `whaleyeah_restored` is still empty, and the same
+command can be repeated. Otherwise let it take the place of the present database.
+This works only while nothing is connected to either of them:
+
+```bash
+docker compose exec -T whaleyeah-postgres psql -U postgres --single-transaction -v ON_ERROR_STOP=1 \
+    -c 'ALTER DATABASE whaleyeah RENAME TO whaleyeah_old' \
+    -c 'ALTER DATABASE whaleyeah_restored RENAME TO whaleyeah'
+```
+
+When everything is as it should be, delete the former database:
+
+```bash
+docker compose exec -T whaleyeah-postgres dropdb -U postgres whaleyeah_old
+```
+
 ### Update PostgreSQL
 
 A new release of PostgreSQL 19 only needs the new image:
@@ -171,6 +211,12 @@ A new release of PostgreSQL 19 only needs the new image:
 docker compose pull whaleyeah-postgres
 docker compose up -d --wait whaleyeah-postgres
 ```
+
+PostgreSQL 20 cannot read the files of 19, and its image refuses to start on them.
+Such an update needs a dump and a restore: run `./control.sh backup`, stop the
+service, move `data/postgres` away and create an empty one, change the image in
+`docker-compose.yml`, start the service, and restore the dump as above. Keep the
+old directory until the new database works.
 
 ## Search chat history
 
