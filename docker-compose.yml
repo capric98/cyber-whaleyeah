@@ -6,6 +6,8 @@ services:
     image: cyber-whaleyeah:local
     user: "${MYUID:-1000}:${MYGID:-1000}"
     restart: unless-stopped
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports:
       - "127.0.0.1:10000:10000"
     volumes:
@@ -14,6 +16,7 @@ services:
       whaleyeah-mongodb:
         condition: service_healthy
         restart: true
+    stop_grace_period: 2m
     logging:
       driver: json-file
       options:
@@ -41,6 +44,29 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"
+
+  whaleyeah-postgres:
+    image: postgres:19
+    user: "${MYUID:-1000}:${MYGID:-1000}"
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --builtin-locale=C.UTF-8"
+    volumes:
+      - ./data/postgres:/var/lib/postgresql
+      - ./etc/postgres-init.sql:/docker-entrypoint-initdb.d/whaleyeah.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "whaleyeah", "-d", "whaleyeah"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 2m
+    stop_grace_period: 1m
     logging:
       driver: json-file
       options:

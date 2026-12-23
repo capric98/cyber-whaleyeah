@@ -3,17 +3,39 @@
 ## Usage
 
 1. Copy `config.sample.json` to `etc/config.json` and edit it.
-2. Build and start the services with the host user's UID and GID:
+2. With the account that will run the services, create the directories of
+   PostgreSQL, and `.env` with the IDs of this account and a new password for the
+   database. Values that `.env` already contains stay as they are:
 
    ```bash
-   MYUID="$(id -u)" MYGID="$(id -g)" docker compose up -d --build
+   mkdir -p data/postgres data/backup && chmod 700 data
+   touch .env && chmod 600 .env
+   grep -q '^MYUID=.' .env || printf '\nMYUID=%s\n' "$(id -u)" >> .env
+   grep -q '^MYGID=.' .env || printf '\nMYGID=%s\n' "$(id -g)" >> .env
+   grep -q '^POSTGRES_PASSWORD=.' .env || printf '\nPOSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" >> .env
    ```
 
-3. Follow the application logs:
+3. Build and start the services:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. Follow the application logs:
 
    ```bash
    ./control.sh logs
    ```
+
+An installation from before PostgreSQL was added needs step 2 before the update.
+Without `POSTGRES_PASSWORD`, Compose refuses every command, and without
+`data/postgres`, Docker creates the directory for root, where PostgreSQL cannot
+write. After the update, start the new service, then rebuild the bot:
+
+```bash
+docker compose up -d --wait whaleyeah-postgres
+./control.sh build
+```
 
 The image runs `python -m whaleyeah run`, which reads `/config.json`. Without
 Docker, name another file with `-c FILE`.
@@ -97,19 +119,58 @@ other messages, such as the answers to other commands and scheduled
 notifications, wait their turn in the same way.
 
 Use the same host account and UID/GID settings for subsequent `docker compose up`
-commands, including rebuilds. Both services run as `${MYUID:-1000}:${MYGID:-1000}`;
+commands, including rebuilds. All services run as `${MYUID:-1000}:${MYGID:-1000}`;
 omitting these variables uses `1000:1000`, which may lose access to the
-bind-mounted configuration files and MongoDB data. The configured user needs
-read access to `etc/config.json` and `etc/mongod.conf`, and read/write access to
-the existing `database` directory and its data files.
+bind-mounted configuration files and the data of the databases. The configured
+user needs read access to `etc/config.json`, `etc/mongod.conf` and
+`etc/postgres-init.sql`, and read/write access to the directories `database` and
+`data/postgres` and the files in them.
 
-When calling Compose directly, to retain these settings across shell sessions,
-set numeric `MYUID` and `MYGID`
-values in the project's `.env` file, using the deployment account's `id -u` and
-`id -g` output. Compose reads `.env` automatically; shell environment values
-take precedence.
+Compose reads `MYUID` and `MYGID` from the project's `.env` file automatically;
+shell environment values take precedence.
 
 MongoDB is reachable only through the Compose network at `whaleyeah-mongodb:27017`; its port is not published to the host.
+
+## PostgreSQL
+
+The service `whaleyeah-postgres` runs PostgreSQL 19 next to MongoDB. The bot
+stores nothing in it; the chat history is in MongoDB. The files are in
+`data/postgres`. Only the Compose network reaches the server, at
+`whaleyeah-postgres:5432`.
+
+The first start creates the database `whaleyeah` and its owner, a role of the same
+name with the password from `.env`. The superuser `postgres` has no password, so it
+can log in only from inside the container. Check this once after the first start:
+
+```bash
+docker compose exec -T whaleyeah-postgres psql -U postgres -d whaleyeah -Atc \
+    'SELECT rolname, rolsuper, rolpassword IS NOT NULL FROM pg_authid WHERE rolcanlogin ORDER BY rolname'
+```
+
+The answer has to be `postgres|t|f` and `whaleyeah|f|t`. Another answer, or an
+error that the database does not exist, means that the first start was interrupted.
+Later starts do not repeat it. As nothing is stored yet, stop the service with
+`docker compose stop whaleyeah-postgres`, empty `data/postgres` and start it again.
+
+PostgreSQL reads the password from `.env` only during this first start. To change
+it later, enter a new one here. `psql` sends only its hash, so it appears in no
+history and no log:
+
+```bash
+docker compose exec whaleyeah-postgres psql -U postgres -c '\password whaleyeah'
+```
+
+Then write the same password into `.env`, in single quotes if it contains more than
+letters and digits, and run `docker compose up -d` to hand it to the bot.
+
+### Update PostgreSQL
+
+A new release of PostgreSQL 19 only needs the new image:
+
+```bash
+docker compose pull whaleyeah-postgres
+docker compose up -d --wait whaleyeah-postgres
+```
 
 ## Search chat history
 
