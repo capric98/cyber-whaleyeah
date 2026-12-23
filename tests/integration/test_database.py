@@ -8,7 +8,6 @@ from secrets import token_hex
 from tempfile import TemporaryDirectory
 from time import monotonic
 from traceback import format_exception
-import unittest
 from unittest.mock import patch
 
 import psycopg
@@ -253,7 +252,3 @@ class PasswordTests(DatabaseTestCase):
         self.assertIn("error connecting", "".join(logs.output))
         for text in (*logs.output, *format_exception(caught.exception), *format_exception(refused.exception)):
             self.assertNotIn(self.SECRET, text)
-
-
-if __name__ == "__main__":
-    unittest.main()

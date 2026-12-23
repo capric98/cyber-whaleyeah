@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 import random
 import re
 from time import monotonic
-import unittest
 from unittest.mock import patch
 
 import psycopg
@@ -282,7 +281,3 @@ class SameAsPythonTests(SearchTestCase):
         self.assertGreater(min(sum(matched), len(matched) - sum(matched)), 500)
         for spelling, pattern, (found,), expected in zip(spellings, patterns, rows, matched, strict=True):
             self.assertIs(found, expected, ascii((spelling, pattern)))
-
-
-if __name__ == "__main__":
-    unittest.main()

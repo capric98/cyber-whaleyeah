@@ -5,7 +5,6 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import permutations
 import json
-import unittest
 
 import psycopg
 
@@ -132,7 +131,3 @@ class SavingTests(DatabaseTestCase):
 
     async def test_imports_are_numbered(self):
         self.assertEqual([await self.store.next_import() for _ in range(3)], [1, 2, 3])
-
-
-if __name__ == "__main__":
-    unittest.main()
