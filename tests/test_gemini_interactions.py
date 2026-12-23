@@ -13,10 +13,9 @@ from google import genai
 from google.genai import interactions, types
 from telegram.error import Forbidden, RetryAfter, TimedOut
 from telegram.warnings import PTBDeprecationWarning
-from whaleyeah import rich_message
 from whaleyeah.plugins.gemini.gemini_bot import GeminiBot
 from whaleyeah.plugins.gemini.interactions import InteractionStream
-from whaleyeah.tg import delivery
+from whaleyeah.tg import delivery, drafts
 from whaleyeah.tg.media import (
     AttachmentDownloadError,
     AttachmentTooLargeError,
@@ -251,19 +250,19 @@ class BotTests(unittest.IsolatedAsyncioTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-        update_draft = rich_message.RichDraftStream.update
+        update_draft = drafts.RichDraftStream.update
 
         def record_update(stream, markdown):
             self.draft_updates.append(markdown)
             update_draft(stream, markdown)
 
         for patcher in [
-            patch("whaleyeah.rich_message.send_rich_message_draft", self.drafts),
-            patch("whaleyeah.rich_message.RICH_DRAFT_INTERVAL", 0.01),
-            patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
+            patch("whaleyeah.tg.drafts.send_rich_message_draft", self.drafts),
+            patch("whaleyeah.tg.drafts.RICH_DRAFT_INTERVAL", 0.01),
+            patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
             patch.dict(delivery.chat_gates, clear=True),
-            patch.object(rich_message.RichDraftStream, "update", record_update),
+            patch.object(drafts.RichDraftStream, "update", record_update),
         ]:
             patcher.start()
             self.addCleanup(patcher.stop)

@@ -21,9 +21,9 @@ from whaleyeah.tg.delivery import (
     reply_text_in_turn,
     retry_on_flood,
 )
+from whaleyeah.tg.drafts import RichDraftStream
 from whaleyeah.tg.media import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.tg.rich_text import RICH_MESSAGE_MAX_LENGTH, reply_rich_message
-from whaleyeah.rich_message import RichDraftStream
 from .interactions import InteractionStream
 
 

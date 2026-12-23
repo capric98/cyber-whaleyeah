@@ -11,10 +11,8 @@ import warnings
 from telegram.error import BadRequest, ChatMigrated, Forbidden, InvalidToken, NetworkError, RetryAfter, TimedOut
 from telegram.warnings import PTBDeprecationWarning
 
-from whaleyeah import rich_message
 from whaleyeah.plugins.openai_compatible.openaibot_compatible import OpenAICompatibleBot
-from whaleyeah.rich_message import RichDraftStream
-from whaleyeah.tg import delivery
+from whaleyeah.tg import delivery, drafts
 from whaleyeah.tg.delivery import (
     ReplyUndeliverable,
     check_flood_control,
@@ -22,6 +20,7 @@ from whaleyeah.tg.delivery import (
     retry_after_seconds,
     retry_on_flood,
 )
+from whaleyeah.tg.drafts import RichDraftStream
 
 
 def flood(seconds):
@@ -33,11 +32,11 @@ def flood(seconds):
 
 class DraftIntervalTests(unittest.TestCase):
     def test_chat_gap_stays_below_telegram_limits_and_fits_three_answers(self):
-        gap = rich_message._CHAT_CALL_GAP
+        gap = drafts._CHAT_CALL_GAP
         # Calls are at least `gap` apart; count both ends of a closed window.
         self.assertLess(int(30 / gap) + 1, 40)
         self.assertLess(int(5 / gap) + 1, 20)
-        self.assertLessEqual(3 * gap, rich_message.RICH_DRAFT_INTERVAL)
+        self.assertLessEqual(3 * gap, drafts.RICH_DRAFT_INTERVAL)
 
     def test_group_message_gap_stays_below_twenty_a_minute(self):
         self.assertLess(int(60 / delivery._GROUP_MESSAGE_GAP) + 1, 20 + 1)
@@ -63,8 +62,8 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         self.record_typing = record_typing
         self.bot = SimpleNamespace()
         for patcher in [
-            patch("whaleyeah.rich_message.send_rich_message_draft", record_draft),
-            patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
+            patch("whaleyeah.tg.drafts.send_rich_message_draft", record_draft),
+            patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
             patch.dict(delivery.chat_gates, clear=True),
         ]:
@@ -120,7 +119,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(sent), 100)
 
     async def test_full_preview_ignores_further_chunks(self):
-        with patch("whaleyeah.rich_message.RICH_MESSAGE_MAX_LENGTH", 10):
+        with patch("whaleyeah.tg.drafts.RICH_MESSAGE_MAX_LENGTH", 10):
             async with RichDraftStream(self.bot, chat_id=1, draft_id=2, interval=0.01) as stream:
                 stream.append("x" * 12)
                 await asyncio.sleep(0.03)
@@ -202,7 +201,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sent(), ["a"])
 
     async def test_streams_in_one_chat_share_the_call_gap_and_flood_pause(self):
-        with patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.1):
+        with patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.1):
             streams = [RichDraftStream(self.bot, chat_id=1, draft_id=index, interval=0.01) for index in (1, 2, 3)]
             elsewhere = RichDraftStream(self.bot, chat_id=9, draft_id=1, interval=0.01)
             for index, stream in enumerate([*streams, elsewhere]):
@@ -272,7 +271,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kinds[:4], ["typing", "draft", "typing", "draft"])
 
     async def test_idle_chat_gates_are_forgotten(self):
-        with patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.05):
+        with patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.05):
             async with RichDraftStream(self.bot, chat_id=1, draft_id=2) as stream:
                 stream.update("a")
                 await asyncio.sleep(0.01)
@@ -296,7 +295,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.sent(), ["other"])
 
     async def test_more_streams_than_fit_take_turns_in_one_chat(self):
-        with patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.03):
+        with patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.03):
             streams = [RichDraftStream(self.bot, chat_id=1, draft_id=index, interval=0.05) for index in range(5)]
             for stream in streams:
                 await stream.__aenter__()
@@ -449,7 +448,7 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
         async def slow():
             await asyncio.sleep(0.3)
 
-        with patch("whaleyeah.rich_message.FLOOD_MAX_DELAY", 0.05):
+        with patch("whaleyeah.tg.drafts.FLOOD_MAX_DELAY", 0.05):
             ahead = asyncio.create_task(retry_on_flood(slow, chat_id=1))
             await asyncio.sleep(0)
             started = loop.time()
@@ -579,10 +578,10 @@ class DraftStreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(cleaned_up.is_set())
 
     async def test_default_intervals_follow_the_module_constants(self):
-        with patch("whaleyeah.rich_message.RICH_DRAFT_INTERVAL", 0.3):
+        with patch("whaleyeah.tg.drafts.RICH_DRAFT_INTERVAL", 0.3):
             stream = RichDraftStream(self.bot, chat_id=1, draft_id=2)
         self.assertEqual(stream._interval, 0.3)
-        self.assertEqual(stream._typing_interval, rich_message.CHAT_ACTION_INTERVAL)
+        self.assertEqual(stream._typing_interval, drafts.CHAT_ACTION_INTERVAL)
 
 
 class FloodRetryTests(unittest.IsolatedAsyncioTestCase):
@@ -858,9 +857,9 @@ class OpenAICompatibleCallbackTests(unittest.IsolatedAsyncioTestCase):
         self.drafts = AsyncMock(return_value=True)
         self.reply = AsyncMock()
         for patcher in [
-            patch("whaleyeah.rich_message.send_rich_message_draft", self.drafts),
-            patch("whaleyeah.rich_message.RICH_DRAFT_INTERVAL", 0.01),
-            patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
+            patch("whaleyeah.tg.drafts.send_rich_message_draft", self.drafts),
+            patch("whaleyeah.tg.drafts.RICH_DRAFT_INTERVAL", 0.01),
+            patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
             patch.dict(delivery.chat_gates, clear=True),
             patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.reply_rich_message", self.reply),

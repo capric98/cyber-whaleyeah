@@ -42,8 +42,8 @@ class AIPluginTestCase(unittest.IsolatedAsyncioTestCase):
         transport = httpx.MockTransport(lambda request: self.respond(request))
         for patcher in [
             patch("httpx.AsyncClient", partial(httpx.AsyncClient, transport=transport)),
-            patch("whaleyeah.rich_message.send_rich_message_draft", AsyncMock()),
-            patch("whaleyeah.rich_message._CHAT_CALL_GAP", 0.0),
+            patch("whaleyeah.tg.drafts.send_rich_message_draft", AsyncMock()),
+            patch("whaleyeah.tg.drafts._CHAT_CALL_GAP", 0.0),
             patch("whaleyeah.tg.delivery._CHAT_MESSAGE_GAP", 0.0),
             patch.dict(delivery.chat_gates, clear=True),
             patch("whaleyeah.plugins.openai_compatible.openaibot_compatible.reply_rich_message", self.reply_rich),
