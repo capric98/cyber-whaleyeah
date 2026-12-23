@@ -477,13 +477,14 @@ class NewBotTests(VerifyTestCase):
     async def test_rules(self):
         """Change one row at a time in tables that are right, and that contain every kind of row the rules allow."""
         await self.used()
-        self.mongodb.insert(recorded("recorded", update_id=50, message_id=50))
+        self.mongodb.insert(recorded("recorded", update_id=50, message_id=50), recorded("recorded", update_id=51, message_id=51))
         await self.copy()
         self.export(exported(-3, "early"), exported(50, "deleted since", edited_unixtime="1650000000"), exported(60, "deleted since"),
-                    exported(8, "now a command"))
+                    exported(8, "now a command"), exported(51, "now with rich content", edited_unixtime="1650000000"))
         await self.import_export()
         self.export(exported(-3, "early"), exported(4, "after the edit", edited_unixtime="1600000005"), exported(6, "only exported"),
-                    exported(70, "edited", edited_unixtime="1700000000"), exported(8, marked("/help")), exported(9, "new"))
+                    exported(70, "edited", edited_unixtime="1700000000"), exported(8, marked("/help")), exported(9, "new"),
+                    exported(51, "", rich_message={}, edited_unixtime="1650000001"))
         await self.import_export()
         await self.live(20, "new message", revision=100)
         await self.live(70, "sent", revision=101)
@@ -503,7 +504,9 @@ class NewBotTests(VerifyTestCase):
             (change(f"revision = {last_import - 1}", -3), -3, True),
             (change(f"revision = {last_import - 1}, text = 'x'", -3), -3, False),
             (change("text = 'x'", 70), 70, False),
-            (insert(8, last_import - 1), 8, False),
+            (insert(8, last_import - 1), 8, True),  # The last import has left it out.
+            (insert(8, last_import), 8, False),
+            (change(f"revision = {last_import}", 51), 51, False),
             # What is not in the export is from an import before the last one, and later than what MongoDB knows.
             (insert(61, last_import - 1), 61, True),
             (insert(61, last_import), 61, False),
@@ -541,6 +544,34 @@ class NewBotTests(VerifyTestCase):
                     self.query(f"INSERT INTO messages ({columns}) SELECT {columns} FROM right_messages")
                     self.query("INSERT INTO message_originals SELECT * FROM right_originals")
                     self.query("DROP TABLE right_messages, right_originals")
+
+    async def test_bot_that_is_only_known_later(self):
+        """Its messages stay from the first import, because nothing deletes them once the new bot has used the tables."""
+        self.mongodb.insert(recorded("hello", update_id=1, message_id=1))
+        self.export(exported(1, "hello"), exported(2, "I am a bot", from_id="user99"), exported(4, "missed by the old bot"))
+        await self.copy()
+        await self.import_export()
+        self.assertTrue(await self.verify(final=True))
+        await status.check_status(self.database)
+
+        # Back to the old bot, which records a reply to the other one.
+        reply = message("I am a bot", sender={"id": 99, "is_bot": True, "first_name": "Bot"}, message_id=2)
+        self.mongodb.insert(recorded("really?", update_id=3, message_id=3, reply_to_message=reply))
+        self.export(exported(1, "hello"), exported(2, "I am a bot", from_id="user99"), exported(3, "really?"),
+                    exported(4, "missed by the old bot"))
+        await self.copy()
+        await self.import_export()
+        self.assertFalse(await self.verify(final=True))
+        self.assertRegex(self.report[-1], "^- 1 exported messages are from other bots.* --skip-sender 99$")
+
+        await self.copy()
+        await self.import_export(bots=[99])
+        self.assertTrue(await self.verify(bots=[99], final=True), self.report)
+        self.assert_reported("1 messages come from an import before the last one: 2")
+        # If the last import had brought it in spite of the option, that would still show.
+        self.query("UPDATE messages SET revision = (SELECT max(revision) FROM messages WHERE NOT recorded) + 1 WHERE message_id = 2")
+        self.assertFalse(await self.verify(bots=[99], final=True))
+        self.assert_reported("- 1 messages should not be there: 2")
 
     async def test_early_messages_of_an_import_before(self):
         """The last import was without --complete, so they are still those of the first one."""

@@ -33,7 +33,7 @@ class ExpectationTests(unittest.TestCase):
                 7.0, True, 2**40, 5.5, 43, kind, digest("Name"), digest("a"), 7.0, 2**40, digest("original of a"),
             ))
         [(_, wanted)] = self.expect(version("a"))
-        self.assertEqual(wanted, (State(-math.inf, False, 0, 5.5, 43, "text", digest("Name"), digest("a"), -math.inf, -1, b""), True, False))
+        self.assertEqual(wanted, (State(-math.inf, False, 0, 5.5, 43, "text", digest("Name"), digest("a"), -math.inf, -1, b""), True, False, False))
 
     def test_random_versions(self):
         """The best of all versions gives the row, and the best recorded one the name and the original."""
@@ -60,13 +60,18 @@ class ExpectationTests(unittest.TestCase):
         expectation.add_left_out(-1, 1)
         expectation.add_exported(version("a", message_id=2))
         expectation.add_left_out(-1, 2)
-        self.assertEqual([expectation.is_exported(-1, number) for number in (1, 2, 3)], [True, True, False])
-        self.assertFalse(expectation.is_exported(-2, 1))
+        self.assertEqual([expectation.is_in_the_export(-1, number) for number in (1, 2, 3)], [True, True, False])
+        self.assertFalse(expectation.is_in_the_export(-2, 1))
         expectation.add_recorded(version("b", revision=2), recent=True)
         expectation.add_recorded(version("c", revision=1), recent=False)
-        self.assertEqual([(message_id, wanted.exported, wanted.recent) for message_id, wanted in expectation], [(1, True, True), (2, True, False)])
+        expectation.add_recorded(version("d", revision=1, message_id=2), recent=False)
+        expectation.add_recorded(version("e", revision=1, message_id=4), recent=False)
+        self.assertEqual({message_id: wanted[1:] for message_id, wanted in expectation}, {
+            1: (False, True, True), 2: (True, False, False), 4: (False, False, False),
+        })
+        self.assertEqual([expectation.is_in_the_export(-1, number) for number in (1, 2, 4)], [True, True, False])
         self.assertIsNone(expectation.pop(-1, 3))
         self.assertIsNone(expectation.pop(-2, 1))
         self.assertEqual(expectation.pop(-1, 1).state.text, digest("b"))
         self.assertIsNone(expectation.pop(-1, 1))
-        self.assertEqual([message_id for message_id, _ in expectation], [2])
+        self.assertEqual([message_id for message_id, _ in expectation], [2, 4])

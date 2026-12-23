@@ -91,7 +91,7 @@ async def tables_at_one_moment(database: Database) -> AsyncGenerator[Tables]:
 
 
 # An export does not tell the number of its import. But the last import has the highest one, so 0 means that one here, and a
-# negative number one before.
+# negative number one before. This needs a row from the last import, such as a message that is older than the bot.
 READ_ROWS = """
 SELECT chat_id, message_id, extract(epoch FROM m.edited_at)::float8, m.recorded,
        CASE WHEN m.recorded THEN m.revision ELSE m.revision - last_import.revision END,

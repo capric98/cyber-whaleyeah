@@ -47,7 +47,8 @@ class State(NamedTuple):
 
 class Wanted(NamedTuple):
     state: State
-    exported: bool  # the export has this message, in whatever version
+    exported: bool  # the export has a version of this message that belongs into the history
+    left_out: bool  # the export has this message, but what it has does not belong into the history
     recent: bool  # recorded since the copy
 
 
@@ -57,7 +58,7 @@ class Expectation:
     Add all exported messages first, and then the documents in the order in which they were stored.
     """
 
-    LAYOUT = struct.Struct("<d?qdq9s16s16sdq16s??")  # The longest kind, animation, has 9 characters.
+    LAYOUT = struct.Struct("<d?qdq9s16s16sdq16s???")  # The longest kind, animation, has 9 characters.
     LEFT_OUT = b""  # The export has the message, but it does not belong into the history.
 
     def __init__(self) -> None:
@@ -69,23 +70,25 @@ class Expectation:
     def add_exported(self, seen: Seen) -> None:
         before = self._get(seen.chat, seen.id)
         if before is None or seen.edited > before.state.edited:
-            self._set(seen, Wanted(_state(seen, -math.inf, -1, b""), True, False))
+            self._set(seen, Wanted(_state(seen, -math.inf, -1, b""), True, False, False))
 
     def add_recorded(self, seen: Seen, *, recent: bool) -> None:
         state = _state(seen, seen.edited, seen.revision, digest(seen.original))
         before = self._get(seen.chat, seen.id)
+        exported, left_out = False, self._chats[seen.chat].get(seen.id) == self.LEFT_OUT
         if before is not None:
+            exported, left_out = before.exported, before.left_out
             recent = recent or before.recent
             if state.original_rank < before.state.original_rank:  # another document wins
                 state = before.state
             elif state.rank < before.state.rank:  # the export wins
                 state = before.state.with_original_of(state)
-        self._set(seen, Wanted(state, self.is_exported(seen.chat, seen.id), recent))
+        self._set(seen, Wanted(state, exported, left_out, recent))
 
-    def is_exported(self, chat: int, message_id: int) -> bool:
+    def is_in_the_export(self, chat: int, message_id: int) -> bool:
         if (packed := self._chats[chat].get(message_id)) is None:
             return False
-        return packed == self.LEFT_OUT or self._unpack(packed).exported
+        return packed == self.LEFT_OUT or (wanted := self._unpack(packed)).exported or wanted.left_out
 
     def pop(self, chat: int, message_id: int) -> Wanted | None:
         """Return what is wanted, and forget it. In the end only what the tables lack is left."""
@@ -104,14 +107,14 @@ class Expectation:
 
     def _set(self, seen: Seen, wanted: Wanted) -> None:
         state = wanted.state._replace(kind=wanted.state.kind.encode())
-        self._chats[seen.chat][seen.id] = self.LAYOUT.pack(*state, wanted.exported, wanted.recent)
+        self._chats[seen.chat][seen.id] = self.LAYOUT.pack(*state, *wanted[1:])
 
     def _unpack(self, packed: bytes) -> Wanted:
-        *values, exported, recent = self.LAYOUT.unpack(packed)
+        *values, exported, left_out, recent = self.LAYOUT.unpack(packed)
         state = State(*values)
         return Wanted(state._replace(
             kind=state.kind.rstrip(b"\0").decode(), original=state.original if state.original_revision >= 0 else b"",
-        ), exported, recent)
+        ), exported, left_out, recent)
 
 
 def _state(seen: Seen, original_edited: float, original_revision: int, original: bytes) -> State:

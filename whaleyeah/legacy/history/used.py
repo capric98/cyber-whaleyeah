@@ -5,9 +5,10 @@ been deleted since. So these are the rules for a row that differs from what the 
 
 1. Its original is still the one from MongoDB, or a later one that the new bot has recorded, which has to prove itself.
 2. A recorded row is of a later version than the sources know, and says in everything what its own original says.
-3. An imported row whose message is in the export is exactly what the export says, except for the name: an import never
+3. An imported row whose message the export has is exactly what the export says, except for the name: an import never
    changes a name that is stored.
-4. Any other imported row comes from an import before the last one.
+4. Any other imported row comes from an import before the last one. The export may still have its message, but leave it out,
+   for example because it is known by now that a bot has sent it. An import does not delete such rows.
 5. An imported row has a later edit than its original. Otherwise the original would have won.
 """
 
@@ -35,11 +36,8 @@ class UsedTables:
         self._recorded, self._imported, self._names = Ids(), Ids(), Ids()
         self._to_prove: defaultdict[int, list[int]] = defaultdict(list)  # ids by chat
 
-    def explain(self, chat: int, message_id: int, state: State, wanted: Wanted | None, *, exported: bool) -> bool:
-        """Return whether the rules allow this row. If it has a later original, that is only certain after ``without_proof``.
-
-        ``exported`` also counts a message that is in the export, but does not belong into the history.
-        """
+    def explain(self, chat: int, message_id: int, state: State, wanted: Wanted | None) -> bool:
+        """Return whether the rules allow this row. If it has a later original, that is only certain after ``without_proof``."""
         known = wanted.state if wanted else NOTHING
         has_later_original = state.original_rank > known.original_rank
         if not has_later_original and (state.original_rank, state.original) != (known.original_rank, known.original):
@@ -48,7 +46,7 @@ class UsedTables:
             allowed = has_later_original and state.rank > known.rank and state.original_rank == (state.edited, state.revision)
         elif state.original and state.original_edited >= state.edited:
             allowed = False
-        elif exported:
+        elif wanted and wanted.exported:
             allowed = state.with_original_of(known) == known
         else:
             allowed = state.revision < 0

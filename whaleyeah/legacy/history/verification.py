@@ -179,7 +179,7 @@ class _Sources:
             return
         if message_id < 0:  # Every account has other ids for these.
             self._early_old_imports.add(message_id)
-        elif not self.expectation.is_exported(chat, message_id):
+        elif not self.expectation.is_in_the_export(chat, message_id):
             self._old_imports.add(message_id)
 
     def _is_recent(self, document: dict[str, Any], seen: Seen) -> bool:
@@ -217,15 +217,14 @@ async def _compare(tables: Tables, expectation: Expectation, used: UsedTables | 
     since_the_copy, number, matching, progress = Ids(), 0, 0, Progress("rows")
     async for rows in tables.rows():
         for chat, message_id, state in rows:
-            exported = expectation.is_exported(chat, message_id)
             wanted = expectation.pop(chat, message_id)
-            if exported and message_id < 0:  # Without --complete an import leaves these as one before has stored them.
+            if wanted and message_id < 0:  # Without --complete an import leaves these as one before has stored them.
                 state = state._replace(revision=0)
             if wanted and state == wanted.state:
                 matching += 1
             elif wanted and wanted.recent and not final and _is_older(state, wanted.state):
                 since_the_copy.add(message_id)
-            elif not (used and used.explain(chat, message_id, state, wanted, exported=exported)):
+            elif not (used and used.explain(chat, message_id, state, wanted)):
                 for difference in _differences(state, wanted):
                     wrong[difference].add(message_id)
         number += len(rows)
@@ -252,7 +251,7 @@ def _say_expectation(expectation: Expectation) -> None:
     for message_id, wanted in expectation:
         recorded += wanted.state.recorded
         exported += not wanted.state.recorded
-        if not wanted.exported:
+        if not (wanted.exported or wanted.left_out):
             not_exported.add(message_id)
     say(f"So the tables should have {recorded + exported:,} messages: {recorded:,} as recorded, {exported:,} as exported.")
     if not_exported:
