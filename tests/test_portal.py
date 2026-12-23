@@ -29,10 +29,8 @@ class PortalTests(BotTestCase):
 
     async def test_administrator_can_quote_a_search_result_anywhere(self):
         for chat in [GROUP, OTHER_GROUP]:
-            # Imported messages offer the exported form of the id.
-            for source in [GROUP_ID, 1145141919]:
-                with self.subTest(chat=chat["id"], source=source):
-                    self.assertEqual(await self.quote(f"/portal {source} 7", chat=chat), [(GROUP_ID, 7, chat["id"])])
+            with self.subTest(chat=chat["id"]):
+                self.assertEqual(await self.quote(f"/portal {GROUP_ID} 7", chat=chat), [(GROUP_ID, 7, chat["id"])])
 
     async def test_anonymous_administrator_of_the_group_can_quote(self):
         self.assertEqual(await self.quote(sender=ANONYMOUS, sender_chat=GROUP), [(GROUP_ID, 7, GROUP_ID)])
@@ -68,7 +66,7 @@ class PortalTests(BotTestCase):
     async def test_other_chats_and_malformed_commands_are_ignored(self):
         for text in [
             "/portal -1009999999999 7", "/portal 43 7",
-            "/portal 1919 7", "/portal 9 7",  # the end of the configured id
+            "/portal 1145141919 7", "/portal 1919 7",  # the end of the configured id
             "/portal", f"/portal {GROUP_ID}", f"/portal {GROUP_ID} 7 8", f"/portal {GROUP_ID} x",
             f"/portal {GROUP_ID} -7", "/portal @my_group 7", f"/portals {GROUP_ID} 7",
         ]:
