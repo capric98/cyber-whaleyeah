@@ -25,6 +25,5 @@ WORKDIR /app
 
 COPY --from=builder /app/.venv /app/.venv
 COPY whaleyeah ./whaleyeah
-COPY database/recover.py ./recover.py
 
 CMD ["python", "-m", "whaleyeah", "run"]

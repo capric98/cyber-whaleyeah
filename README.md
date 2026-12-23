@@ -86,8 +86,7 @@ pinned to a reviewed release because the bot reconstructs Interactions API
 streams. `tool.uv.constraint-dependencies` bounds selected transitive
 dependencies to the tested major or pre-1.0 minor series. Tests cover Gemini
 tool history, OpenAI Chat Completions and Responses, Telegram webhooks and
-scheduling, streaming JSON, Motor client initialization, and streamed draft rate
-limits.
+scheduling, streaming JSON, and streamed draft rate limits.
 
 The AI commands require the sender to be an administrator of at least one chat
 in the `whitelist_chat` list of the command. The bot remembers a chat's
@@ -240,37 +239,8 @@ effect within five minutes.
 
 ## Import chat history
 
-There are two commands for this, because the history is about to move from
-MongoDB to PostgreSQL:
-
-| Command | Imports into | Used by the bot |
-| --- | --- | --- |
-| `recover.py` | MongoDB | now |
-| `python -m whaleyeah import-history` | PostgreSQL | after the move |
-
-### Into MongoDB
-
-`recover.py` adds older messages to the search history from a Telegram Desktop
-export. Import only exports of the group in `IWAKU_GROUP_ID`, since the search
-covers no other chat. Export a single chat as JSON, then run the import in a
-one-off container while MongoDB is running:
-
-```bash
-MYUID="$(id -u)" MYGID="$(id -g)" docker compose run --rm --no-deps \
-    -v /path/to/result.json:/result.json:ro \
-    whaleyeah python recover.py -c /config.json -f /result.json
-```
-
-The script first asks whether to drop the history. `Y` deletes the stored
-messages of every chat before the import. `N` keeps them and adds only messages
-that are not stored yet. Like live indexing, the import skips service messages,
-forwards, messages sent through inline bots or as a channel, and messages
-without text. Messages it cannot read are logged and skipped.
-
-### Into PostgreSQL
-
-The bot does not search this database yet. Export the group with Telegram
-Desktop in the format JSON; media files are not needed. Then:
+Export the group with Telegram Desktop in the format JSON; media files are not
+needed. Then:
 
 ```bash
 python -m whaleyeah import-history --to postgresql://user@host/name result.json

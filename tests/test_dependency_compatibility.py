@@ -7,14 +7,11 @@ import unittest
 from unittest.mock import Mock, patch
 
 import ijson
-from motor.motor_asyncio import AsyncIOMotorClient
 from telegram import Bot
 from telegram.ext import Application
 from telegram.ext._utils.webhookhandler import WebhookAppClass
 from telegram.request import HTTPXRequest
 from tornado.testing import AsyncHTTPTestCase
-
-from whaleyeah.database import init_database, mob
 
 
 class RuntimeCompatibilityTests(unittest.TestCase):
@@ -22,26 +19,6 @@ class RuntimeCompatibilityTests(unittest.TestCase):
         documents = [{"text": "你好", "reply_to_message_id": None}, {"id": 42}]
         stream = io.BytesIO(json.dumps({"messages": documents}).encode("utf-8"))
         self.assertEqual(list(ijson.items(stream, "messages.item")), documents)
-
-    def test_motor_client_and_collections_initialize_without_an_event_loop(self):
-        previous = mob.__dict__.copy()
-        client = AsyncIOMotorClient("mongodb://127.0.0.1:27017", connect=False)
-        self.addCleanup(client.close)
-        try:
-            with patch("whaleyeah.database.AsyncIOMotorClient", return_value=client):
-                init_database({
-                    "uri": "mongodb://127.0.0.1:27017",
-                    "db_name": "compatibility",
-                    "IWAKU_GROUP_ID": -1001234567890,
-                })
-            self.assertEqual(mob.GROUP_ID, -1001234567890)
-            self.assertEqual(mob.history.full_name, "compatibility.history")
-            self.assertEqual(mob.tokens.full_name, "compatibility.tokens")
-            cursor = mob.history.find({"tokens": "hello"}).sort("_id", -1).limit(10)
-            self.assertIs(cursor.collection, mob.history)
-        finally:
-            mob.__dict__.clear()
-            mob.__dict__.update(previous)
 
 
 class JobQueueCompatibilityTests(unittest.IsolatedAsyncioTestCase):

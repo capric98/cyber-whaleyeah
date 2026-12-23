@@ -2,6 +2,7 @@
 
 import itertools
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -10,7 +11,6 @@ import bson
 from pymongo import AsyncMongoClient
 from pymongo.asynchronous.cursor import AsyncCursor
 
-from fake_database import matches
 from fake_telegram import MEMBER, message
 from whaleyeah.legacy.history import mongodb
 
@@ -19,7 +19,7 @@ ADDRESS = "mongodb://bot:hunter2@whaleyeah-mongodb:27017"
 
 
 def recorded(text=None, *, update_id, kind="message", sender=MEMBER, **fields):
-    """Return a document as the present recorder stores it."""
+    """Return a document as the old bot stored it."""
     sent = message(text, sender=sender, **fields)
     return document_of({"update_id": update_id, kind: sent}, sent)
 
@@ -33,7 +33,7 @@ def document_of(content, sent):
 
 
 def old_import(message_id, text, *, chat_id=1145141919, sender_id=43):
-    """Return a document as recover.py stores it."""
+    """Return a document as the old import script stored it."""
     sent = {
         "message_id": message_id, "date": 1577836800, "chat": {"id": chat_id, "type": "message"}, "text": text,
         "from": {"id": sender_id, "is_bot": False, "first_name": "Member"},
@@ -47,6 +47,27 @@ def examples():
     for example in examples:
         example["document"]["date"] = datetime.fromisoformat(example["document"]["date"])
     return examples
+
+
+def matches(document, query):
+    """Evaluate just the operators that the tools use."""
+    for field, condition in query.items():
+        match field, condition:
+            case "$or", [*alternatives]:
+                matched = any(matches(document, alternative) for alternative in alternatives)
+            case "$and", [*parts]:
+                matched = all(matches(document, part) for part in parts)
+            case _, {"$all": values, **rest} if not rest:
+                matched = all(value in document[field] for value in values)
+            case _, {"$regex": pattern, **rest} if not rest:
+                matched = re.search(pattern, document[field]) is not None
+            case _, int():
+                matched = document[field] == condition
+            case _:
+                raise NotImplementedError(f"{field}: {condition}")
+        if not matched:
+            return False
+    return True
 
 
 class FakeMongoDB:

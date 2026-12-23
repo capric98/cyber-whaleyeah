@@ -130,7 +130,6 @@ venv.bak/
 config.json
 
 /database/*
-!/database/*.py
 /data/
 *.db
 *.sqlite
