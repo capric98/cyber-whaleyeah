@@ -334,7 +334,7 @@ class SourceTests(VerifyTestCase):
 class SeveralChatsTests(VerifyTestCase):
     """The same message ids occur in every chat."""
 
-    OTHER, NEW, RECORDED = CHATS = (-1002, -1003, -1004)  # the new one is not in MongoDB, and one has no export
+    OTHER, NEW, UNKNOWN = CHATS = (-1002, -1003, -1004)  # the new one is not in MongoDB, and the unknown one is nowhere
 
     async def move(self):
         def document(text, message_id, chat, **fields):
@@ -342,7 +342,6 @@ class SeveralChatsTests(VerifyTestCase):
 
         self.mongodb.insert(
             document("one", 1, GROUP_ID), document("two", 1, self.OTHER), *[document("many", number, self.OTHER) for number in range(2, 30)],
-            document("four", 1, self.RECORDED), *[document("many", number, self.RECORDED) for number in range(2, 30)],
             old_import(2, "old", chat_id=-self.OTHER - 10**12),
         )
         self.other, self.new = [self.path.with_name(name) for name in ("other.json", "new.json")]
@@ -363,14 +362,15 @@ class SeveralChatsTests(VerifyTestCase):
         self.assert_reported(
             f"The export of the chat {self.OTHER} has 4 messages. The first one is -1, sent 2020-01-01 00:01 UTC, the last one 30, "
             "sent 2020-01-01 00:30 UTC.",
-            f"There is no export of the chat {self.RECORDED}.", f"MongoDB has no recorded message of the chat {self.NEW}.",
+            f"There is no export of the chat {self.UNKNOWN}.",
+            f"MongoDB has no recorded message of the chat {self.NEW}, {self.UNKNOWN}.",
             "1 documents of old imports have no message in an export, and stay behind: 2",
-            "The tables have 65 messages. 65 of them are exactly as they should be.",
+            "The tables have 36 messages. 36 of them are exactly as they should be.",
         )
 
     async def test_differences_in_every_chat_are_noticed(self):
         await self.move()
-        for chat in self.chats:
+        for chat in (GROUP_ID, self.OTHER, self.NEW):
             with self.subTest(chat):
                 self.query("UPDATE messages SET text = text || '!' WHERE chat_id = %s AND message_id = 1", chat)
                 self.assertFalse(await self.verify(self.path, self.other, self.new, chats=self.chats))
@@ -382,9 +382,28 @@ class SeveralChatsTests(VerifyTestCase):
         await self.move()
         self.assertFalse(await self.verify(self.path, self.new, chats=self.chats))
         self.assert_reported(
-            f"There is no export of the chat {self.OTHER}, {self.RECORDED}.",
+            f"There is no export of the chat {self.UNKNOWN}.",
+            f"- MongoDB has messages of the chat {self.OTHER}, but there is no export of it",
             "- 2 messages should not be there: -1, 30", "- 1 messages have a newer version than they should: 1",
         )
+
+    async def test_chat_that_was_not_exported_at_all(self):
+        """The tables match, but nobody knows what the old bot has missed."""
+        for name, document in {
+            "recorded": recorded("two", update_id=2, chat={"id": self.OTHER, "type": "supergroup", "title": "x"}),
+            "old import": old_import(1, "old", chat_id=-self.OTHER - 10**12),
+        }.items():
+            with self.subTest(name):
+                self.mongodb.documents.clear()
+                self.mongodb.insert(recorded("one", update_id=1, message_id=1), document)
+                self.export(exported(1, "one"))
+                await self.copy()
+                await self.import_export()
+                self.assertFalse(await self.verify(chats=[GROUP_ID, self.OTHER]))
+                self.assertEqual(
+                    [line for line in self.report if line.startswith("- ")],
+                    [f"- MongoDB has messages of the chat {self.OTHER}, but there is no export of it"],
+                )
 
     async def test_last_import_of_each_chat(self):
         """Once the new bot has used the tables, a row may come from an import before the last one of the same chat."""

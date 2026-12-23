@@ -46,7 +46,7 @@ async def verify(
 ) -> bool:
     """Compare the tables with MongoDB and the exports. If everything matches and this is final, let the new bot start.
 
-    An export contains one chat. Those without one are compared with MongoDB only.
+    An export contains one chat. Every configured chat that MongoDB knows needs one, because the old bot has missed messages.
     ``accepted`` is the number of documents and exported messages that cannot be read, if the owner has looked at them.
     """
     async with only_tool(database) as tool:
@@ -85,7 +85,7 @@ class _Sources:
         self.expectation = Expectation()
         self._unreadable = Ids()
         self._exported: dict[int, tuple[Seen, Seen]] = {}  # the first and the last message that belong into the history, by chat
-        self._documents = 0
+        self._known_chats: set[int] = set()  # those that have any document
         self._undelivered = 0
         self._recorded: Counter[int] = Counter()  # documents that belong into the history, by chat
         self._recent = 0
@@ -163,9 +163,12 @@ class _Sources:
         try:
             seen = read_document(document, self._chats, self._commands)
             if seen is OLD_IMPORT:
-                self._add_old_import(-(10**12) - document["chat"], document["mid"])
+                chat = -(10**12) - document["chat"]
+                self._add_old_import(chat, document["mid"])
             else:
+                chat = document["chat"]
                 self._known_bots.update(bots_in(json.loads(document["json"])))
+            self._known_chats.add(chat)
             if isinstance(seen, Seen):
                 recent = self._is_recent(document, seen)
                 self.expectation.add_recorded(seen, recent=recent)
@@ -195,10 +198,16 @@ class _Sources:
 
     def failures(self, accepted: int, final: bool) -> list[str]:
         """What could make the tables match although something is missing."""
-        for lacking, chats in (("There is no export", self._exported), ("MongoDB has no recorded message", self._recorded)):
-            if missing := [str(chat) for chat in self._chats if chat not in chats]:
-                say(f"{lacking} of the chat {", ".join(missing)}.")
+        without_export = [chat for chat in self._chats if chat not in self._exported]
+        for lacking, chats in (
+            ("There is no export", [chat for chat in without_export if chat not in self._known_chats]),
+            ("MongoDB has no recorded message", [chat for chat in self._chats if chat not in self._recorded]),
+        ):
+            if chats:
+                say(f"{lacking} of the chat {", ".join(map(str, chats))}.")
         failures = [] if self._recorded else ["MongoDB has no recorded message of any configured chat"]
+        if forgotten := [chat for chat in without_export if chat in self._known_chats]:
+            failures.append(f"MongoDB has messages of the chat {", ".join(map(str, forgotten))}, but there is no export of it")
         if self._unreadable:
             say(f"Cannot be read: {self._unreadable}")
         if len(self._unreadable) > accepted:
