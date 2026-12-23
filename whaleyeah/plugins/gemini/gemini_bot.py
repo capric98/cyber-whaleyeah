@@ -90,9 +90,9 @@ class GeminiBot:
             await reply_text_in_turn(reply_target_for_errors, str(e))
             return None
         except AttachmentDownloadError as e:
-            error_str = f"failed to download attachment: {e}"
+            error_str = remove_credentials(f"failed to download attachment: {e}", message.get_bot().token.split(":"))
             logger.warning(error_str)
-            await reply_text_in_turn(reply_target_for_errors, remove_credentials(error_str, message.get_bot().token.split(":")))
+            await reply_text_in_turn(reply_target_for_errors, error_str)
             return None
 
         parts = []
@@ -262,8 +262,8 @@ class GeminiBot:
                     # Flood control, or the chat cannot be reached: an error report would not help.
                     logger.error(f"gave up replying: {e}")
                 except Exception as e:
-                    logger.error(e)
                     error_str = remove_credentials(f"{e}", update.get_bot().token.split(":"))
+                    logger.error(error_str)
                     await reply_text_in_turn(reply_target, error_str)
 
 

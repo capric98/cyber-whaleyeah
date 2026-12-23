@@ -14,6 +14,7 @@ from openai import AsyncOpenAI
 from telegram import Message, Update
 from telegram.ext import CommandHandler, ContextTypes
 
+from whaleyeah.credentials import remove_credentials
 from whaleyeah.plugins.admin_whitelist import AdminWhitelist
 from whaleyeah.plugins.media_extractor import extract_media, AttachmentTooLargeError, AttachmentDownloadError
 from whaleyeah.plugins.usage_hint import reply_usage_hint
@@ -35,12 +36,6 @@ logger = logging.getLogger(__name__)
 _oai_bots: dict[str, "OpenAICompatibleBot"] = {}
 
 MessageFormat = Literal["chat", "responses"]
-
-
-def remove_credentials(content: str, credentials: list[str]) -> str:
-    for credential in credentials:
-        content = content.replace(credential, "*" * len(credential))
-    return content
 
 
 async def xgg_pb_link(text: str, title: str = str(uuid.uuid4())) -> str:
@@ -210,9 +205,9 @@ class OpenAICompatibleBot:
             await reply_text_in_turn(reply_target_for_errors, str(e))
             return None
         except AttachmentDownloadError as e:
-            error_str = f"failed to get attachment file: {e}"
+            error_str = remove_credentials(f"failed to get attachment file: {e}", message.get_bot().token.split(":"))
             logger.warning(error_str)
-            await reply_text_in_turn(reply_target_for_errors, remove_credentials(error_str, message.get_bot().token.split(":")))
+            await reply_text_in_turn(reply_target_for_errors, error_str)
             return None
 
         # Check that we only extract images for document attachments
@@ -392,7 +387,7 @@ class OpenAICompatibleBot:
             except Exception as e:
                 error_str = remove_credentials(f"{e}", bot.token.split(":"))
                 parts.append(f"\n\n❌ 生成内容时出错:\n{error_str}")
-                logger.error(e)
+                logger.error(error_str)
         resp_text = "".join(parts)
 
         # A typing or draft call still in flight may have found it out only now.
@@ -425,8 +420,8 @@ class OpenAICompatibleBot:
             # Flood control, or the chat cannot be reached: an error report would not help.
             logger.error(f"gave up replying: {e}")
         except Exception as e:
-            logger.error(e)
             error_str = remove_credentials(f"{e}", bot.token.split(":"))
+            logger.error(error_str)
             await reply_text_in_turn(reply_target, error_str)
 
         logger.debug(update)
