@@ -1,0 +1,53 @@
+"""Fresh databases for the tests."""
+
+import asyncio
+import os
+from secrets import token_hex
+import unittest
+
+import psycopg
+from psycopg.conninfo import make_conninfo
+
+
+SERVER = os.environ.get("TEST_DATABASE_URL")
+
+
+def on_server(statement, *parameters):
+    """Run a statement outside the databases of the tests."""
+    with psycopg.connect(SERVER, autocommit=True) as connection:
+        connection.execute(statement, parameters)
+
+
+def fresh_database(add_cleanup):
+    """Create a database, have it dropped in the end, and return its address."""
+    name = f"whaleyeah_test_{token_hex(8)}"
+    on_server(f"CREATE DATABASE {name}")
+    add_cleanup(on_server, f"DROP DATABASE {name} WITH (FORCE)")
+    return make_conninfo(SERVER, dbname=name)
+
+
+@unittest.skipUnless(SERVER, "TEST_DATABASE_URL is not set")
+class DatabaseTestCase(unittest.IsolatedAsyncioTestCase):
+    """The tests of a class share a fresh database."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.uri = fresh_database(cls.addClassCleanup)
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        asyncio.get_running_loop().slow_callback_duration = 60  # no warnings, although query() blocks the event loop
+
+    def query(self, statement, *parameters):
+        """Look into the database on a connection of its own."""
+        with psycopg.connect(self.uri, autocommit=True) as connection:
+            cursor = connection.execute(statement, parameters)
+            return cursor.fetchall() if cursor.description else None
+
+    def of_sessions(self, expression):
+        """The value of an SQL expression for every other connection to the database."""
+        return self.query(f"""
+            SELECT {expression} FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid() AND backend_type = 'client backend'
+        """)
