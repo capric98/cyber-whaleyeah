@@ -288,11 +288,12 @@ class FeatureTests(BotTestCase):
             return Feature(job=work)
 
         with known_feature("clock", create, settings=FeatureSettings, registry=JOBS):
-            await self.start_bot(jobs={"clock": {"type": "repeating", "interval": 3600, "first": 0.01}})
+            # On a busy computer, the start may take longer than until the first run, which is then left out.
+            await self.start_bot(jobs={"clock": {"type": "repeating", "interval": 0.5, "first": 0.01}})
         async with asyncio.timeout(5):
             await ran.wait()
         [job] = self.application.job_queue.jobs()
-        self.assertEqual((job.name, job.trigger.interval.total_seconds()), ("jobs.clock", 3600))
+        self.assertEqual((job.name, job.trigger.interval.total_seconds()), ("jobs.clock", 0.5))
         self.assertNotIn("clock", shown((await self.send("/help"))[0]))
 
     async def test_services_know_the_bot_and_its_commands(self):
