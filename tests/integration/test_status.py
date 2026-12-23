@@ -74,7 +74,7 @@ class StartTests(StatusTestCase):
     async def test_unverified_history(self):
         await self.become(Status.UNVERIFIED)
         for step in (status.check_status, status.begin_use):
-            with self.assertRaisesRegex(NotReady, "has not been verified.*verify --final"):
+            with self.assertRaisesRegex(NotReady, "has not been verified.*legacy.history --help"):
                 await step(self.database)
         self.assertIs(await self.status(), Status.UNVERIFIED)
 
@@ -89,7 +89,7 @@ class StartTests(StatusTestCase):
 
         verified_before("60 minutes")
         for step in (status.check_status, status.begin_use):
-            with self.assertRaisesRegex(NotReady, "more than an hour ago"):
+            with self.assertRaisesRegex(NotReady, "more than an hour ago.*legacy.history --help"):
                 await step(self.database)
         self.assertIs(await self.status(), Status.READY)
         verified_before("59 minutes")

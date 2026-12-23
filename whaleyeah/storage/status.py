@@ -30,6 +30,7 @@ from .database import DEFAULT_LIMIT, Database
 logger = logging.getLogger(__name__)
 
 TOOL_LOCK_KEY = 7_236_514_909  # any number except LOCK_KEY of the database
+EXPLANATION = "This command explains how: docker compose run --rm --no-deps whaleyeah python -m whaleyeah.legacy.history --help."
 
 
 class Status(Enum):
@@ -52,8 +53,7 @@ def check_address(address: str) -> None:
     if names_mongodb(address):
         raise NotReady(
             "database.uri in the configuration still names MongoDB, but this version keeps the history in PostgreSQL. Move the "
-            "history first. This command explains how: docker compose run --rm --no-deps whaleyeah python -m "
-            "whaleyeah.legacy.history --help. Then set database.uri to the address of PostgreSQL, such as "
+            f"history first. {EXPLANATION} Then set database.uri to the address of PostgreSQL, such as "
             "postgresql://whaleyeah@whaleyeah-postgres/whaleyeah. Nothing has changed so far: the version of the bot that ran "
             "before still works with this configuration."
         )
@@ -141,14 +141,13 @@ async def _check(connection: AsyncConnection) -> Status:
     if status is Status.UNVERIFIED:
         raise NotReady(
             "The history in PostgreSQL has not been verified since the last copy or import, so messages may be missing. "
-            'Finish the move with "python -m whaleyeah.legacy.history verify --final", and start the bot within an hour '
-            "after that has succeeded. To go on with MongoDB instead, start the old version with its old configuration."
+            f"Finish the move, and start the bot within an hour after the final check has succeeded. {EXPLANATION} To go on with "
+            "MongoDB instead, start the old version with its old configuration."
         )
     if status is Status.READY and not is_recent:
         raise NotReady(
             "The history was verified more than an hour ago. If the old bot has run since, its messages are missing here. "
-            "Stop it, export the chat again, repeat the copy, the import and the verification, and start this version "
-            "within an hour after that."
+            f"Repeat the final move with new exports, and start this version within an hour after that. {EXPLANATION}"
         )
     return status
 

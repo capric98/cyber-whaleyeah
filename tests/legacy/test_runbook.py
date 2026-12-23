@@ -5,6 +5,8 @@ import contextlib
 import copy
 import io
 import json
+import re
+import unittest
 from datetime import UTC, datetime, timedelta
 
 from fake_export import exported
@@ -22,6 +24,19 @@ from whaleyeah.tg.commands import CommandRule
 
 
 WEBHOOK = {"webhook": "https://bot.example.com/path", "listen": "127.0.0.1:8443", "secret": "webhook-password"}
+
+
+class HelpTests(unittest.TestCase):
+    def test_help_shows_the_steps_of_the_final_move(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), self.assertRaises(SystemExit):
+            history(["--help"])
+        steps = [
+            "Stop the old bot", "pause", "Export each group", "history copy --to ADDRESS", "import-history --to ADDRESS --complete FILE",
+            "verify --to ADDRESS --final --export FILE", "Set database.uri", "within an hour",
+            "postgresql://whaleyeah@whaleyeah-postgres/whaleyeah", "mongodb://whaleyeah-mongodb:27017",
+        ]
+        self.assertRegex(output.getvalue(), "(?s)" + ".*".join(map(re.escape, steps)))
 
 
 class RunbookTests(MoveTestCase):

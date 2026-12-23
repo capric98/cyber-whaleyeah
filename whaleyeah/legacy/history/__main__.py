@@ -16,11 +16,36 @@ from .pausing import pause
 from .verification import verify
 
 
+DESCRIPTION = """\
+Move the history from MongoDB to PostgreSQL. No command changes anything in MongoDB. The exit code is 0
+only if everything is as it should be, so the commands can be joined with &&.
+"""
+STEPS = """\
+The final move. Try steps 2 to 5 before, while the old bot runs, but without --final.
+
+  1. Stop the old bot: docker compose stop whaleyeah
+     If it has a webhook, run the command "pause", so that new messages wait at Telegram.
+  2. Export each group in IWAKU_GROUP_ID with Telegram Desktop, completely and in the format JSON.
+  3. python -m whaleyeah.legacy.history copy --to ADDRESS
+  4. python -m whaleyeah import-history --to ADDRESS --complete FILE
+     Repeat this for the export of each group.
+  5. python -m whaleyeah.legacy.history verify --to ADDRESS --final --export FILE
+     With several groups, repeat --export FILE for each one.
+  6. Set database.uri in the configuration to ADDRESS, and start the new bot within an hour:
+     docker compose up -d whaleyeah
+
+ADDRESS is that of PostgreSQL: postgresql://whaleyeah@whaleyeah-postgres/whaleyeah
+MongoDB is at database.uri, such as mongodb://whaleyeah-mongodb:27017. After step 6, name it with --from.
+
+With Docker Compose, the commands begin like this, and FILE is /exports/result.json, for example:
+  docker compose run --rm --no-deps -v /path/to/exports:/exports:ro whaleyeah python -m ...
+"""
+
+
 def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        prog="python -m whaleyeah.legacy.history",
-        description="Move the history from MongoDB to PostgreSQL. No command changes anything in MongoDB. The exit code is 0 only "
-        "if everything is as it should be, so the commands can be joined with &&.",
+        prog="python -m whaleyeah.legacy.history", description=DESCRIPTION, epilog=STEPS,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     commands = parser.add_subparsers(dest="command", metavar="COMMAND", required=True)
     inspecting = commands.add_parser(
