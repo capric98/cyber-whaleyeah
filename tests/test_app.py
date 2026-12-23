@@ -236,7 +236,7 @@ class FeatureTests(BotTestCase):
         self.assertEqual(shown(reply), "Hello World!")
 
     async def test_handler_answers_and_observer_sees_everything(self):
-        handled, observed = [], []
+        handled, observed, observed_too = [], [], []
 
         def collector(updates):
             async def collect(update, context):
@@ -245,7 +245,8 @@ class FeatureTests(BotTestCase):
 
         async def create(settings, services):
             echo = await create_echo(settings, services)
-            return Feature(commands=echo.commands, handlers=(collector(handled),), observers=(collector(observed),))
+            observers = collector(observed), collector(observed_too)
+            return Feature(commands=echo.commands, handlers=(collector(handled),), observers=observers)
 
         with known_feature("echo", create):
             await self.start_bot(plugins={"echo": {}})
@@ -253,6 +254,7 @@ class FeatureTests(BotTestCase):
             await self.send(text)
         self.assertEqual(handled, ["hello"])
         self.assertEqual(observed, ["/start", "/echo", "hello"])
+        self.assertEqual(observed_too, observed)
         self.assertEqual(self.history.documents, [])  # At most one handler answers, and this one took the text.
 
     async def test_feature_that_fails_is_disabled(self):

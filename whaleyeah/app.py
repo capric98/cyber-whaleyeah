@@ -25,8 +25,9 @@ from .tg.delivery import Delivery
 
 logger = logging.getLogger(__name__)
 
-# PTB hands an update to one handler of each group, group by group.
-ANSWERING, OBSERVING = 0, 1
+# PTB hands an update to one handler of each group, group by group. All that answers shares the first group, and each
+# observer has a group of its own behind it.
+ANSWERING = 0
 
 
 async def run(settings: Settings, entries: Sequence[Entry], redact: Redactor) -> None:
@@ -93,7 +94,8 @@ async def add_feature(application: Application, entry: Entry, services: Services
     if feature.commands:
         application.add_handler(CommandHandler(feature.commands, application.bot.username), ANSWERING)
     application.add_handlers(feature.handlers, ANSWERING)
-    application.add_handlers(feature.observers, OBSERVING)
+    for observer in feature.observers:
+        application.add_handler(observer, max(application.handlers, default=ANSWERING) + 1)
     if entry.listed_as:
         services.enabled.append(entry.listed_as)
 
