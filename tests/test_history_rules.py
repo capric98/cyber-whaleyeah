@@ -74,6 +74,7 @@ class RuleTests(unittest.TestCase):
             ("iphone15", "iphone 5", False),
             ("4090", "4080 降价", False), ("15iphnoe", "15 iPhone", True), ("15iphnoe", "115 iPhone", False),
             ("ndoes.js", "nodes.js", True), ("ndoes.js", "nodes_js", False), ("nodes.js", "nodesjs", False),
+            ("nodes.js", "nodesj.s", False), ("iphone15", "iphone 1x5", False),
             # also with a letter missing right before them
             ("iphon15", "iPhone 15 发热", True), ("iphon15", "iPhone 14 发热", False), ("iphon15", "iphone 155", False),
             ("window11", "Windows 11", True), ("window11", "windows 7", False), ("nod.js", "Node.js", True),
