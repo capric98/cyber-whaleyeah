@@ -174,7 +174,10 @@ class DifferenceTests(VerifyTestCase):
         self.assert_reported("- 1 messages are missing: 2")
 
     async def test_bots_that_the_import_should_have_left_out(self):
-        """MongoDB knows who is a bot, by what it has written or by replies to that. The placeholders for channels do not matter."""
+        """MongoDB knows who is a bot, by what was sent by it or through it, or by replies to that.
+
+        The placeholders for channels do not matter.
+        """
         def bot(number):
             return {"id": number, "is_bot": True, "first_name": "Bot"}
 
@@ -182,20 +185,22 @@ class DifferenceTests(VerifyTestCase):
             recorded("hello", update_id=1, message_id=1), recorded("a", update_id=2, message_id=2, sender=bot(98)),
             recorded("b", update_id=3, message_id=4, reply_to_message=message("c", sender=bot(99), message_id=3)),
             recorded("d", update_id=4, message_id=5, sender=bot(136817688)), recorded("e", update_id=5, message_id=6, sender=bot(97)),
+            recorded("g", update_id=6, message_id=8, via_bot=bot(96)),
         )
         self.export(exported(1, "hello"), exported(2, "a", from_id="user98"), exported(3, "c", from_id="user99"), exported(4, "b"),
-                    exported(5, "d", from_id="channel5"), exported(7, "f", from_id="user99"))
+                    exported(5, "d", from_id="channel5"), exported(7, "f", from_id="user99"), exported(8, "g", via_bot="@bot"),
+                    exported(9, "h", from_id="user96"))
         await self.copy()
         await self.import_export()
         self.assertFalse(await self.verify())
         self.assertEqual(self.report[-2:], [
             "NOT EVERYTHING IS RIGHT:",
-            "- 3 exported messages are from other bots. Begin again with copy, and give import-history and verify the options "
-            "--skip-sender 98 --skip-sender 99",
+            "- 4 exported messages are from other bots. Begin again with copy, and give import-history and verify the options "
+            "--skip-sender 96 --skip-sender 98 --skip-sender 99",
         ])
         await self.copy()
-        await self.import_export(bots=[98, 99])
-        self.assertTrue(await self.verify(bots=[98, 99], final=True))
+        await self.import_export(bots=[96, 98, 99])
+        self.assertTrue(await self.verify(bots=[96, 98, 99], final=True))
 
 
 class SourceTests(VerifyTestCase):
@@ -218,6 +223,17 @@ class SourceTests(VerifyTestCase):
         )
         self.assertFalse(await self.verify(accepted=5))
         self.assertTrue(await self.verify(accepted=6))
+
+    async def test_optional_fields_that_are_null(self):
+        """PTB takes them for missing, so these documents are copied, and are not unreadable for the check either."""
+        reply = message("before", message_id=9) | {"from": None, "via_bot": None}
+        self.mongodb.insert(
+            recorded("hello", update_id=1, message_id=1, reply_to_message=None), recorded("hello", update_id=2, message_id=2, reply_to_message=reply),
+        )
+        self.export(exported(1, "hello"), exported(2, "hello"))
+        self.assertIn("2 new", await self.copy())
+        await self.import_export()
+        self.assertTrue(await self.verify(), self.report)
 
     async def test_messages_that_the_export_leaves_out(self):
         """The recorded version stays, and is not reported as missing in the export. Nor are old imports of other chats."""

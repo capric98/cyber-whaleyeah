@@ -49,9 +49,10 @@ class InspectTests(unittest.TestCase):
         self.mongodb.insert(*[recorded("hi", update_id=1, **fields) for fields in (
             {"sender": {**BOT, "id": 98}}, {"sender": {**BOT, "id": 1087968824}}, {"sender": BOT}, {}, reply_to({**BOT, "id": 97}),
             reply_to({**BOT, "id": 136817688}), reply_to(BOT), reply_to(None), reply_to({"id": 5, "is_bot": False, "first_name": "A"}),
+            {"via_bot": {**BOT, "id": 96}}, {"reply_to_message": message("hello", via_bot={**BOT, "id": 95})}, {"reply_to_message": None},
         )])
-        self.assertIn("--skip-sender 97 --skip-sender 98", self.inspect()[-1])
-        self.assertRegex(self.output, r"\n2 other bots .*98\nFinished")
+        self.assertIn("--skip-sender 95 --skip-sender 96 --skip-sender 97 --skip-sender 98", self.inspect()[-1])
+        self.assertRegex(self.output, r"\n4 other bots .*98\nFinished")
         self.assertNotIn(str(BOT_ID), self.output)
 
     def test_history_without_any_defect(self):

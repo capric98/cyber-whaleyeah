@@ -106,10 +106,13 @@ def sent_message(update: dict[str, Any]) -> dict[str, Any]:
 
 
 def bots_in(update: dict[str, Any]) -> list[int]:
-    """Return who of the senders of the message and of the one that it replies to is a bot. An export does not tell that."""
+    """Return the bots through which the message and the one that it replies to were sent, or that sent them themselves.
+
+    An export does not tell who is a bot.
+    """
     message = sent_message(update)
-    senders = [part.get("from", {}) for part in (message, message.get("reply_to_message", {}))]
-    return [sender["id"] for sender in senders if sender.get("is_bot")]
+    users = [part.get(role) or {} for part in (message, message.get("reply_to_message") or {}) for role in ("from", "via_bot")]
+    return [user["id"] for user in users if user.get("is_bot")]
 
 
 def read_exported(
