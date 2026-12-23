@@ -1,6 +1,9 @@
 """A real Bot that talks to a fake Bot API server instead of the network."""
 
+from html import unescape
+import itertools
 import json
+import re
 from typing import Any
 from urllib.parse import unquote
 
@@ -11,13 +14,62 @@ from telegram.request import BaseRequest
 TOKEN = "123456:fake-secret"
 BOT_ID = 123456
 
+# Users and chats as Telegram describes them in updates.
+BOT = {"id": BOT_ID, "is_bot": True, "first_name": "Whale", "username": "whale_bot"}
+ADMIN = {"id": 42, "is_bot": False, "first_name": "Admin"}
+MEMBER = {"id": 43, "is_bot": False, "first_name": "Member"}
+GROUP = {"id": -1001145141919, "type": "supergroup", "title": "Group"}
+PRIVATE_CHAT = {"id": 42, "type": "private", "first_name": "Admin"}
+
+_COMMAND = re.compile(r"(?<![\w/<>])/[A-Za-z0-9_]{1,64}(?:@[A-Za-z0-9_]{3,32})?(?![\w/<>])")
+_message_ids = itertools.count(1000)
+
+
+def message(text: str | None = None, *, chat=GROUP, sender=ADMIN, **fields: Any) -> dict[str, Any]:
+    """Return a message as Telegram describes it in an update, with its commands marked."""
+    message_id = fields.setdefault("message_id", next(_message_ids))
+    fields |= {"date": 1577836800 + 60 * message_id, "chat": chat}
+    if sender is not None:
+        fields["from"] = sender
+    if text is not None:
+        fields["text"] = text
+    for content, entities in [("text", "entities"), ("caption", "caption_entities")]:
+        if commands := list(_COMMAND.finditer(fields.get(content, ""))):
+            fields[entities] = [
+                {"type": "bot_command", "offset": command.start(), "length": len(command[0])} for command in commands
+            ]
+    return fields
+
+
+def shown(sent: dict[str, Any]) -> str:
+    """Return the text of a sent message as users see it, with links as [text](address).
+
+    Like Telegram, refuse special characters that are not escaped.
+    """
+    text = sent["text"]
+    match sent.get("parse_mode"):
+        case "HTML":
+            allowed = r'(?:[^<>&]|&\w+;|<a href="[^"]*">[^<>]*</a>)*'
+            visible = unescape(re.sub(r'<a href="([^"]*)">([^<>]*)</a>', r"[\2](\1)", text))
+        case "MarkdownV2":
+            allowed = r"(?:[^_*\[\]()~`>#+\-=|{}.!\\]|\\.|[*`]|\[(?:\\.|[^\]\\])*\]\([^)]*\))*"
+            visible = re.sub(r"(\]\([^)]*\))|\\(.)|[*`]", r"\1\2", text)
+        case "Markdown":
+            allowed = r"(?:[^_*`\[]|`[^`]*`)*"
+            visible = text.replace("`", "")
+        case None:
+            return text
+    if not re.fullmatch(allowed, text, re.S):
+        raise ValueError(f"Telegram cannot parse {text!r}")
+    return visible
+
 
 class FakeTelegram(BaseRequest):
     def __init__(self):
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.files: dict[str, bytes] = {}  # by file path, which is also the file id
         self.results: dict[str, Any] = {
-            "getMe": {"id": BOT_ID, "is_bot": True, "first_name": "Whale", "username": "whale_bot"},
+            "getMe": BOT,
             "sendMessage": {"message_id": 1000, "date": 1577836800, "chat": {"id": 1, "type": "private"}},
         }
 

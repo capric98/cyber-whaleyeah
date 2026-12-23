@@ -37,6 +37,10 @@ class FakeCursor:
 class FakeHistory:
     def __init__(self):
         self.documents = []
+        self.indexes = []
+
+    async def create_index(self, keys, **options):
+        self.indexes.append(keys)
 
     async def insert_one(self, document):
         self.documents.append(document)

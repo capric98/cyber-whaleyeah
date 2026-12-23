@@ -14,13 +14,13 @@ from fake_telegram import TOKEN
 from whaleyeah import iwaku, server
 
 
-def start_server(run=lambda application, **kwargs: None, *, init_database=lambda config: None, log=None, **settings):
-    """Call run(application, **kwargs) instead of run_polling() or run_webhook(), and return what goes to stderr.
+@contextlib.contextmanager
+def running_server(run, *, init_database, log, **settings):
+    """Call run(application, **kwargs) instead of run_polling() or run_webhook().
 
-    Pass a StringIO as log to read it even if the server exits.
+    The plugins stay registered, and stderr goes to log, until the end of the with block.
     """
     config = {"token": TOKEN, "database": {"IWAKU_GROUP_ID": -1001145141919}, "plugins": {}, "jobs": {}, **settings}
-    log = log or io.StringIO()
     root = logging.getLogger()
     level = root.level
     with (
@@ -37,6 +37,17 @@ def start_server(run=lambda application, **kwargs: None, *, init_database=lambda
         path.write_text(json.dumps(config), encoding="utf-8")
         try:
             server.serve_config(path)
+            yield
         finally:
             root.setLevel(level)
+
+
+def start_server(run=lambda application, **kwargs: None, *, init_database=lambda config: None, log=None, **settings):
+    """Call run(application, **kwargs) instead of run_polling() or run_webhook(), and return what goes to stderr.
+
+    Pass a StringIO as log to read it even if the server exits.
+    """
+    log = log or io.StringIO()
+    with running_server(run, init_database=init_database, log=log, **settings):
+        pass
     return log.getvalue()
