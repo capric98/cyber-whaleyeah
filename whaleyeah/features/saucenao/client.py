@@ -36,12 +36,11 @@ class Match:
     address: str
 
 
-async def find_matches(http: httpx.AsyncClient, api_key: str, file_name: str, picture: bytes) -> list[Match]:
+async def find_matches(http: httpx.AsyncClient, api_key: str | None, file_name: str, picture: bytes) -> list[Match]:
     """Return similar pictures, the most similar one first. The web service gets to see the name of the file."""
-    response = await http.post(
-        _URL, params={"api_key": api_key, **_PARAMETERS}, files={"file": (file_name, picture)}, timeout=_TIMEOUT,
-    )
-    if reason := _refusal(response):
+    parameters = _PARAMETERS if api_key is None else {"api_key": api_key, **_PARAMETERS}
+    response = await http.post(_URL, params=parameters, files={"file": (file_name, picture)}, timeout=_TIMEOUT)
+    if reason := _refusal(response, is_anonymous=api_key is None):
         raise SauceNaoError(reason)
     results = response.json()["results"] or []
     results.sort(key=lambda result: float(result["header"]["similarity"]), reverse=True)
@@ -53,7 +52,7 @@ async def find_matches(http: httpx.AsyncClient, api_key: str, file_name: str, pi
     ]
 
 
-def _refusal(response: httpx.Response) -> str | None:
+def _refusal(response: httpx.Response, *, is_anonymous: bool) -> str | None:
     """Return why the web service did not search, or None if it did."""
     # As in https://saucenao.com/tools/examples/api/identify_images_v1.1.py
     match response.status_code:
@@ -75,7 +74,7 @@ def _refusal(response: httpx.Response) -> str | None:
         return "Unknown API error, status > 0"
     if int(header["user_id"]) < 0:
         return "Unknown API error, user_id < 0"
-    if int(header["user_id"]) == 0:  # It searched, but as if there were no key.
+    if int(header["user_id"]) == 0 and not is_anonymous:  # It searched, but as if there were no key.
         return "Invalid API key"
     if header["short_remaining"] < 0:
         return "30 seconds limit reached"

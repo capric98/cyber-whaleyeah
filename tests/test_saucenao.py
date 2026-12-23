@@ -202,5 +202,23 @@ class SauceNaoTests(BotTestCase):
         self.assertNotIn("sauce-key", self.log.getvalue())
 
 
+class AccountTests(BotTestCase):
+    async def test_search_without_an_account(self):
+        def serve(request):
+            self.assertNotIn("api_key", request.url.params)
+            return httpx.Response(200, json=FOUND | {"header": FOUND["header"] | {"user_id": "0"}})
+
+        self.websites["saucenao.com"] = serve
+        self.telegram.files["photos/90.jpg"] = b"content"
+        await self.start_bot(plugins={"saucenao": {"api_key": None}})
+        [answer] = await self.send(caption="/saucenao", **photo(90))
+        self.assertEqual(shown(answer), "1. Painter: [Pixiv](https://example.com/art)")
+
+    async def test_missing_key_is_a_mistake(self):
+        await self.start_bot(plugins={"saucenao": {}})
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*plugins\.saucenao\.api_key: Field required")
+        self.assertEqual(await self.send(caption="/saucenao", **photo(90)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

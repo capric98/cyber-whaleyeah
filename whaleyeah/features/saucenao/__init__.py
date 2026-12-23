@@ -22,7 +22,7 @@ _SHOWN_MATCHES = 3
 
 class Settings(FeatureSettings):
     command: CommandName = "saucenao"
-    api_key: SecretStr
+    api_key: SecretStr | None  # None: search without an account. This has to be said, so it has no default.
 
 
 async def create(settings: Settings, services: Services) -> Feature:
@@ -52,7 +52,8 @@ async def create(settings: Settings, services: Services) -> Feature:
         # private; only the suffix matters, which tells the type.
         name = f"image{PurePosixPath(file.file_path).suffix}"
         content = bytes(await file.download_as_bytearray())
-        return await find_matches(services.http, settings.api_key.get_secret_value(), name, content)
+        api_key = settings.api_key and settings.api_key.get_secret_value()
+        return await find_matches(services.http, api_key, name, content)
 
     return Feature(commands=(Command(settings.command, find_source),))
 
