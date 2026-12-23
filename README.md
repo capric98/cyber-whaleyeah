@@ -285,8 +285,9 @@ private chats and basic groups Telegram numbers the messages differently for
 every account, so an export cannot be matched with what the bot sees. The same
 is true for messages from before the group became a supergroup. They are
 imported only with `--complete`, by which you say that the export covers the
-whole chat, and then replace all such messages that are stored already. Apart
-from these, an import never deletes anything.
+whole chat, and then replace all such messages that are stored already. If some
+message of the export cannot be read, those that are stored stay. Apart from
+these, an import never deletes anything.
 
 Like the bot, the import leaves out forwards, messages sent through inline bots
 or as a channel or the group itself, commands that the bot answers, and messages
