@@ -3,6 +3,7 @@
 import asyncio
 import io
 import itertools
+import logging
 import signal
 import unittest
 from unittest.mock import Mock, patch
@@ -43,6 +44,11 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(delivery, "_GROUP_MESSAGE_GAP", 0.0),
         ]:
             self.enterContext(patcher)
+        # Unlike the bot, unittest runs the event loop in debug mode, in which asyncio warns of slow steps. It quotes their
+        # results, and these are not in the log of the bot. Errors stay: they tell of exceptions that nobody has seen.
+        of_asyncio = logging.getLogger("asyncio")
+        self.addCleanup(of_asyncio.setLevel, of_asyncio.level)
+        of_asyncio.setLevel(logging.ERROR)
         for library in [httpx, httpx2]:  # the AI services use httpx2
             transport = library.MockTransport(lambda request: self.websites[request.url.host](request))
             self.enterContext(
