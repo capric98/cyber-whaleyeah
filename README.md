@@ -88,6 +88,24 @@ take precedence.
 
 MongoDB is reachable only through the Compose network at `whaleyeah-mongodb:27017`; its port is not published to the host.
 
+## Import chat history
+
+`recover.py` adds older messages to the search history from a Telegram Desktop
+export. Export a single chat as JSON, then run the import in a one-off container
+while MongoDB is running:
+
+```bash
+MYUID="$(id -u)" MYGID="$(id -g)" docker compose run --rm --no-deps \
+    -v /path/to/result.json:/result.json:ro \
+    whaleyeah python recover.py -c /config.json -f /result.json
+```
+
+The script first asks whether to drop the history. `Y` deletes the stored
+messages of every chat before the import. `N` keeps them and adds only messages
+that are not stored yet. Like live indexing, the import skips service messages,
+forwards, messages sent through inline bots or as a channel, and messages
+without text. Messages it cannot read are logged and skipped.
+
 ## Gemini
 
 The Gemini plugin uses the Interactions API with `google-genai==3.11.0` and
