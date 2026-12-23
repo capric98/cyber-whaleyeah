@@ -123,7 +123,7 @@ class ToolTests(StatusTestCase):
         other = await self.enterAsyncContext(Database(self.uri))
         with self.assertRaises(OperationalError):
             async with status.only_tool(self.database) as tool:
-                self.query("SELECT pg_terminate_backend(%s)", tool.info.backend_pid)
+                self.query("SELECT pg_terminate_backend(%s, 10000)", tool.info.backend_pid)  # waits until it is gone
                 async with status.only_tool(other):
                     await status.begin_copy(other)
                 await status.permit_start(self.database, tool)
@@ -136,7 +136,7 @@ class ToolTests(StatusTestCase):
                 async with other.lock():  # as another copy holds it
                     permission = asyncio.create_task(status.permit_start(self.database, tool))
                     await asyncio.sleep(0.2)
-                    self.query("SELECT pg_terminate_backend(%s)", tool.info.backend_pid)
+                    self.query("SELECT pg_terminate_backend(%s, 10000)", tool.info.backend_pid)  # waits until it is gone
                 await permission
         self.assertIs(await self.status(), Status.NONE)
 
