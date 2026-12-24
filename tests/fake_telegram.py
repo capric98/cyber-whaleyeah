@@ -114,10 +114,6 @@ class FakeTelegram(BaseRequest):
 
     async def do_request(self, url, method, request_data=None, **timeouts):
         url = unquote(url)
-        file_prefix = f"https://api.telegram.org/file/bot{TOKEN}/"
-        if url.startswith(file_prefix):
-            return 200, self.files[url.removeprefix(file_prefix)]
-
         name = url.rsplit("/", 1)[1]
         # A file that the bot sends is a tuple of its name, its content and its type.
         parameters = {**request_data.parameters, **request_data.multipart_data} if request_data else {}

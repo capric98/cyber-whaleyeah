@@ -10,13 +10,12 @@ import re
 from typing import Any
 from unittest.mock import patch
 
-import httpx
 import httpx2
 from psycopg import OperationalError
 
 from fake_bot import BotTestCase
 from fake_conversations import FakeConversations
-from fake_telegram import BOT, GROUP, TOKEN, message
+from fake_telegram import BOT, GROUP, message
 from whaleyeah.tg import drafts
 
 
@@ -258,17 +257,12 @@ class AITestCase(BotTestCase):
         super().setUp()
         self.services = make_services()
         self.websites |= {service.host: service for service in self.services.values()}
-        self.websites["api.telegram.org"] = self.serve_file
         self.telegram.files = {"photo.jpg": JPEG, "picture.png": PNG}
         self.delivered = []  # the messages that the bot sent, as Telegram describes them
         for method in ["sendMessage", "sendRichMessage", "sendPhoto", "sendDocument"]:
             self.telegram.results[method] = self.deliver
         self.enterContext(patch.object(drafts, "RICH_DRAFT_INTERVAL", 0.0))
         self.enterContext(patch.object(drafts, "_CHAT_CALL_GAP", 0.0))
-
-    def serve_file(self, request):
-        path = request.url.path.removeprefix(f"/file/bot{TOKEN}/")
-        return httpx.Response(200, content=self.telegram.files[path]) if path in self.telegram.files else httpx.Response(404)
 
     def deliver(self, parameters):
         chat = next(chat for chat in [GROUP, {"id": parameters["chat_id"], "type": "private"}] if chat["id"] == parameters["chat_id"])

@@ -16,7 +16,7 @@ from fake_conversations import FakeConversations
 from fake_history import FakeStore
 from fake_server import built_applications, configured, without_postgres
 from fake_state import FakeState, FakeTable
-from fake_telegram import ADMIN, FakeTelegram, message
+from fake_telegram import ADMIN, TOKEN, FakeTelegram, message
 from whaleyeah import app
 from whaleyeah.__main__ import prepare
 from whaleyeah.features import bilivestalker, history
@@ -30,7 +30,7 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.telegram = FakeTelegram()
         self.telegram.results["getChatAdministrators"] = [{"status": "creator", "user": ADMIN, "is_anonymous": False}]
-        self.websites = {}  # by host name, functions that answer a request
+        self.websites = {"api.telegram.org": self.serve_file}  # by host name, functions that answer a request
         self.log = io.StringIO()
         self.errors = []
         self.running = None  # the task of the bot
@@ -54,6 +54,10 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
             self.enterContext(
                 patch.object(library.AsyncHTTPTransport, "handle_async_request", transport.handle_async_request),
             )
+
+    def serve_file(self, request):
+        path = request.url.path.removeprefix(f"/file/bot{TOKEN}/")
+        return httpx.Response(200, content=self.telegram.files[path]) if path in self.telegram.files else httpx.Response(404)
 
     # The tests in integration/ replace the methods from here to state().
 

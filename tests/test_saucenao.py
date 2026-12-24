@@ -83,6 +83,15 @@ class SauceNaoTests(BotTestCase):
                 for private in [b"fake-secret", b"api.telegram.org", b"holiday"]:
                     self.assertNotIn(private, sent)
 
+    async def test_name_of_the_file_may_contain_any_character(self):
+        for name in ["documents/1.jp%67", "documents/1.jpg#2", "documents/1.jpg?2", "documents/1 图.png"]:
+            with self.subTest(name=name):
+                self.requests.clear()
+                self.telegram.files[name] = b"content"
+                [answer] = await self.send(caption="/saucenao", document=DOCUMENT["document"] | {"file_id": name})
+                self.assertEqual(shown(answer), "1. Painter: [Pixiv](https://example.com/art)")
+                self.assertEqual(len(self.requests), 1)
+
     async def test_command_that_cannot_be_deleted_is_answered_all_the_same(self):
         self.telegram.errors["deleteMessage"] = "Bad Request: message can't be deleted"
         [answer] = await self.send("/saucenao", reply_to_message=message(message_id=7, **photo(90)))

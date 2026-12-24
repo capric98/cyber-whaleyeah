@@ -6,6 +6,7 @@ import mimetypes
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Literal
+from urllib.parse import quote
 
 import httpx
 from humanfriendly import format_size
@@ -87,16 +88,14 @@ async def download(
 
     async def content_of(file: File) -> Attachment:
         try:
-            path = (await bot.get_file(file.file_id)).file_path
-            response = await http.get(path, follow_redirects=True, timeout=10)
-            response.raise_for_status()
+            path, content = await fetch(file.file_id, bot=bot, http=http)
         except Exception as error:
             problem = AttachmentError(f"failed to download attachment: {str(error) or type(error).__name__}")
             logger.warning(problem)
             raise problem from error
-        check_size(len(response.content))
-        mime_type = _photo_type(path, response.content) if file.mime_type == _PHOTO else file.mime_type
-        return Attachment(kind=file.kind, mime_type=mime_type, content=response.content)
+        check_size(len(content))
+        mime_type = _photo_type(path, content) if file.mime_type == _PHOTO else file.mime_type
+        return Attachment(kind=file.kind, mime_type=mime_type, content=content)
 
     for file in files:
         check_size(file.size)  # first of all, before anything is downloaded
@@ -108,6 +107,15 @@ async def download(
     else:
         return {file: task.result() for file, task in downloads.items()}
     raise problem
+
+
+async def fetch(file_id: str, *, bot: Bot, http: httpx.AsyncClient) -> tuple[str, bytes]:
+    """Return the address of a file, which contains the token of the bot, and the content."""
+    path = (await bot.get_file(file_id)).file_path
+    # Telegram does not encode the name of the file, in which "%" and "#" would have another meaning for httpx.
+    response = await http.get(quote(path, safe=":/"), follow_redirects=True, timeout=10)
+    response.raise_for_status()
+    return path, response.content
 
 
 def _photo_type(path: str, content: bytes) -> str:

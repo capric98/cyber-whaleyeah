@@ -12,6 +12,7 @@ from telegram.constants import ParseMode
 from ...config import CommandName, FeatureSettings
 from ...feature import Feature, Services
 from ...tg.commands import Call, Command
+from ...tg.media import fetch
 from .client import Match, find_matches
 
 
@@ -47,11 +48,10 @@ async def create(settings: Settings, services: Services) -> Feature:
             await services.delivery.reply_text(message, "服务器返回错误，请稍后再试")
 
     async def search(picture: PhotoSize | Document) -> list[Match]:
-        file = await picture.get_file()
+        path, content = await fetch(picture.file_id, bot=services.bot, http=services.http)
         # Send the picture itself, because its address contains the token of the bot. The name that the user gave it stays
         # private; only the suffix matters, which tells the type.
-        name = f"image{PurePosixPath(file.file_path).suffix}"
-        content = bytes(await file.download_as_bytearray())
+        name = f"image{PurePosixPath(path).suffix}"
         api_key = settings.api_key and settings.api_key.get_secret_value()
         return await find_matches(services.http, api_key, name, content)
 
