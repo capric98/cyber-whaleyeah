@@ -388,25 +388,12 @@ keys next to it are the arguments of that method. `settings` belongs to the job.
 also if it began while the bot was away. A chat that cannot be reached is tried
 again at the next check, as long as the stream runs. A restart repeats nothing.
 
-`pizzint` announces when the Pentagon pizza index of www.pizzint.watch changes:
-
-```json
-"pizzint": {
-    "type": "repeating",
-    "interval": 600,
-    "settings": {"chat_id": [-1001145141919810]}
-}
-```
-
-`description` in its `settings` may be a list of other texts for the levels,
-beginning with level 1, the highest risk. They are shown as they are, without
-formatting. The first level in a new chat is not announced. A chat that cannot be
-reached is told at the next check, if the level still differs from the last one
-that it knows. A level that changed while the bot was away is announced, too.
-
-Both jobs keep in the database what they have announced. While it is away, they
-announce nothing and try again at their next run. An announcement may come twice
+The job keeps in the database what it has announced. While that is away, it
+announces nothing and tries again at its next run. An announcement may come twice
 if the bot crashes right after it, or ends before it could be saved.
+
+The former job `pizzint` is gone, because www.pizzint.watch now charges for its
+data. An entry for it does no harm, but the log asks to remove it.
 
 ## AI commands
 

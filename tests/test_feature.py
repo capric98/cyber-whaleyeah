@@ -87,6 +87,13 @@ class EntryTests(unittest.TestCase):
             r"jobs\.echo: there is no such feature, only [^\n]*\bclock\b[^\n]*$"
         ))
 
+    def test_job_that_is_gone_is_explained(self):
+        """Its entry in an old configuration is no typo, whatever it contains."""
+        for values in [{"type": "repeating", "interval": 600, "settings": {"chat_id": [SECRET]}}, None]:
+            with self.subTest(values=values):
+                [complaint] = self.complaints(jobs={"pizzint": values})
+                self.assertRegex(complaint, r"^jobs\.pizzint: this job is gone, because www\.pizzint\.watch .*Remove the entry$")
+
     def test_mistake_disables_only_its_entry(self):
         entries, complaints = self.read(
             plugins={"echo": {"command": SECRET}, "other": {}},

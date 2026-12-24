@@ -19,7 +19,7 @@ from fake_state import FakeState, FakeTable
 from fake_telegram import ADMIN, FakeTelegram, message
 from whaleyeah import app
 from whaleyeah.__main__ import prepare
-from whaleyeah.features import bilivestalker, history, pizzint
+from whaleyeah.features import bilivestalker, history
 from whaleyeah.features.ai import chat
 from whaleyeah.tg import delivery
 
@@ -63,8 +63,9 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         self.enterContext(without_postgres())
         self.enterContext(patch.object(history, "HistoryStore", lambda database: self.history))
         self.enterContext(patch.object(chat, "ConversationStore", partial(FakeConversations, {})))
-        for module in [bilivestalker, pizzint]:
-            self.enterContext(patch.object(module, "State", lambda database, feature: FakeState(self.states, feature)))
+        self.enterContext(
+            patch.object(bilivestalker, "State", lambda database, feature: FakeState(self.states, feature)),
+        )
 
     def database_is_away(self):
         return self.states.refusing("read", "write")

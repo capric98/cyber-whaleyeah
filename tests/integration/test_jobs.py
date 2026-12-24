@@ -6,7 +6,3 @@ import test_jobs
 
 class BilibiliTests(PostgresBotTestCase, test_jobs.BilibiliTests):
     test_one_query_reads_everything = None  # Only the fake counts.
-
-
-class PizzaIndexTests(PostgresBotTestCase, test_jobs.PizzaIndexTests):
-    pass

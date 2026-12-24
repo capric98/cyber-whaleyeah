@@ -50,7 +50,10 @@ PLUGINS = {
 # The module for an entry of "jobs" with this name.
 JOBS = {
     "bilivestalker": "bilivestalker",
-    "pizzint": "pizzint",
+}
+# Former entries of "jobs", with the reason why they are gone. An old configuration may still contain them.
+RETIRED_JOBS = {
+    "pizzint": "www.pizzint.watch now charges for its data",
 }
 
 
@@ -149,6 +152,9 @@ def _read_plugin(name: str, values: Any, complaints: list[str]) -> Entry | None:
 
 def _read_job(name: str, values: Any, complaints: list[str]) -> Entry | None:
     key = f"jobs.{name}"
+    if name in RETIRED_JOBS:
+        complaints.append(f"{key}: this job is gone, because {RETIRED_JOBS[name]}. Remove the entry")
+        return None
     if (module := _load(JOBS, name, key, complaints)) is None:
         return None
     schedule, mistakes = check(Schedule, values, key)

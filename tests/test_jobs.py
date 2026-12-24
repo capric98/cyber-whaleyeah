@@ -8,34 +8,46 @@ import unittest
 import httpx
 
 from fake_bot import BotTestCase
+from fake_features import known_feature
 from fake_telegram import GROUP, PRIVATE_CHAT, shown
+from whaleyeah.config import FeatureSettings
+from whaleyeah.feature import JOBS, Feature
 
 
 CHATS = [GROUP["id"], PRIVATE_CHAT["id"]]
 
 
+async def create_clock(settings, services):
+    async def tick():
+        pass
+
+    return Feature(job=tick)
+
+
 class ScheduleTests(BotTestCase):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(known_feature("clock", create_clock, settings=FeatureSettings, registry=JOBS))
+
     async def test_configuration_sets_the_schedule(self):
         await self.start_bot(jobs={
-            "pizzint": {
-                "type": "repeating", "interval": 3600, "first": 60, "name": "pizza", "settings": {"chat_id": CHATS},
-            },
+            "clock": {"type": "repeating", "interval": 3600, "first": 60, "name": "tick"},
             "bilivestalker": {
                 "type": "once", "when": 1800, "name": "live", "settings": {"rooms": [12345], "chat_id": CHATS},
             },
         })
         now = datetime.now(UTC)
         jobs = {job.name: job for job in self.application.job_queue.jobs()}
-        for name, seconds in {"pizza": 60, "live": 1800}.items():
+        for name, seconds in {"tick": 60, "live": 1800}.items():
             self.assertAlmostEqual(jobs[name].next_t, now + timedelta(seconds=seconds), delta=timedelta(seconds=10))
-        self.assertEqual(jobs["pizza"].trigger.interval, timedelta(hours=1))
+        self.assertEqual(jobs["tick"].trigger.interval, timedelta(hours=1))
 
     async def test_job_that_cannot_be_loaded_is_left_out(self):
         hourly = {"type": "repeating", "interval": 3600}
         await self.start_bot(jobs={
             "missing_job": {**hourly, "settings": {}},
             "bilivestalker": {**hourly, "settings": {"chat_id": CHATS}},
-            "pizzint": {**hourly, "settings": {"chat_id": CHATS}},
+            "clock": hourly,
         })
         self.assertEqual(len(self.application.job_queue.jobs()), 1)
         for problem in ["missing_job", "rooms"]:
@@ -360,158 +372,6 @@ class BilibiliTests(AnnouncementTestCase):
         self.telegram.errors.clear()
         self.set_room(12345, 0)
         self.assertEqual(await self.run_job(), [])
-
-
-class PizzaIndexTests(AnnouncementTestCase):
-    def setUp(self):
-        super().setUp()
-        self.websites["www.pizzint.watch"] = self.answer
-
-    def answer(self, request):
-        self.assertEqual(request.url.path, "/api/dashboard-data")
-        self.assertIn("Mozilla/5.0", request.headers["User-Agent"])
-        self.assertEqual(set(request.extensions["timeout"].values()), {5})
-        return httpx.Response(200, json=self.dashboard)
-
-    async def run_job_at(self, level):
-        self.dashboard = {"success": True, "defcon_level": level}
-        return await self.run_job()
-
-    async def test_change_is_announced_in_every_chat(self):
-        await self.start_job("pizzint", chat_id=CHATS)
-        self.assertEqual(await self.run_job_at(4), [])  # not a change yet
-        for level, text in [
-            (3, "当前披萨指数：DEFCON 3\n披萨指数上升至警戒等级，可能出现紧张局势。"),  # A lower level is a higher risk.
-            (1, "当前披萨指数：DEFCON 1\n披萨指数上升至最高等级，大的要来了。"),
-            (2, "当前披萨指数：DEFCON 2\n披萨指数下降至临战等级，五角大楼通宵达旦。"),
-            (4, "当前披萨指数：DEFCON 4\n披萨指数下降至日常等级，一切正常。"),
-            (5, "当前披萨指数：DEFCON 5\n披萨指数下降至最低等级，今日无事。"),
-        ]:
-            with self.subTest(level=level):
-                self.assertEqual(await self.run_job_at(level), sorted((chat, text) for chat in CHATS))
-                self.assertEqual(await self.run_job_at(level), [])
-
-    async def test_level_is_bold(self):
-        await self.start_job("pizzint", chat_id=GROUP["id"])
-        await self.run_job_at(4)
-        await self.run_job_at(3)
-        [sent] = self.telegram.sent("sendMessage")
-        self.assertIn("<b>DEFCON 3</b>", sent["text"])
-        self.assertEqual(sent["parse_mode"], "HTML")
-
-    async def test_descriptions_can_be_replaced(self):
-        await self.start_job("pizzint", chat_id=[GROUP["id"]], description=["非常高！", "很高。"])
-        await self.run_job_at(3)
-        for level, text in [
-            (2, "当前披萨指数：DEFCON 2\n披萨指数上升至很高。"),
-            (1, "当前披萨指数：DEFCON 1\n披萨指数上升至非常高！"),
-            (3, "当前披萨指数：DEFCON 3"),  # has no description
-        ]:
-            with self.subTest(level=level):
-                self.assertEqual(await self.run_job_at(level), [(GROUP["id"], text)])
-
-    async def test_descriptions_are_plain_text(self):
-        await self.start_job("pizzint", chat_id=GROUP["id"], description=["**<b>1 & 2"])
-        await self.run_job_at(2)
-        [(_, text)] = await self.run_job_at(1)
-        self.assertEqual(text, "当前披萨指数：DEFCON 1\n披萨指数上升至**<b>1 & 2")
-
-    async def test_failed_check_is_logged_and_changes_nothing(self):
-        await self.start_job("pizzint", chat_id=[GROUP["id"]])
-        await self.run_job_at(4)
-        for dashboard, next_level, announcements in [
-            ({"success": False, "note": "no pizza"}, 4, 0),
-            ({"success": True, "note": "no level"}, 3, 1),
-            ({"success": False, "defcon_level": 1, "note": "old level"}, 3, 0),
-            ({"success": True, "defcon_level": -1, "note": "level unknown"}, 3, 0),
-        ]:
-            with self.subTest(dashboard):
-                self.dashboard = dashboard
-                self.assertEqual(await self.run_job(), [])
-                self.assertRegex(self.log.getvalue(), rf"\[WARNING\].*{dashboard["note"]}")
-                self.assertEqual(len(await self.run_job_at(next_level)), announcements)
-
-    async def test_unreachable_website_is_logged_and_changes_nothing(self):
-        def refuse(request):
-            raise httpx.ConnectTimeout("")
-
-        await self.start_job("pizzint", chat_id=GROUP["id"])
-        await self.run_job_at(4)
-        self.websites["www.pizzint.watch"] = refuse
-        self.assertEqual(await self.run_job(), [])
-        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*pizza index.*ConnectTimeout")
-        self.websites["www.pizzint.watch"] = self.answer
-        self.assertEqual(await self.run_job_at(4), [])
-
-    async def test_unreachable_chat_is_told_the_change_since_its_last_level(self):
-        await self.start_job("pizzint", chat_id=CHATS)
-        await self.run_job_at(4)
-        self.dashboard = {"success": True, "defcon_level": 2}
-        self.assertCountEqual(await self.run_job_with_one_chat_failing_and_one_slow(), CHATS)
-        self.telegram.errors.clear()
-        self.assertEqual(await self.run_job_at(3), sorted([
-            (CHATS[0], "当前披萨指数：DEFCON 3\n披萨指数下降至警戒等级，可能出现紧张局势。"),  # from 2
-            (CHATS[1], "当前披萨指数：DEFCON 3\n披萨指数上升至警戒等级，可能出现紧张局势。"),  # from 4
-        ]))
-        self.assertEqual(await self.run_job_at(3), [])
-
-    async def test_change_while_the_bot_was_away_is_announced_once(self):
-        await self.start_job("pizzint", chat_id=CHATS)
-        await self.run_job_at(4)
-        text = "当前披萨指数：DEFCON 2\n披萨指数上升至临战等级，五角大楼通宵达旦。"
-        for level, announcements in [(4, []), (2, sorted((chat, text) for chat in CHATS)), (2, [])]:
-            await self.restart_job("pizzint", chat_id=CHATS)
-            self.assertEqual(await self.run_job_at(level), announcements)
-
-    async def test_first_level_in_a_new_chat_is_not_announced(self):
-        await self.start_job("pizzint", chat_id=CHATS[:1])
-        await self.run_job_at(4)
-        await self.restart_job("pizzint", chat_id=CHATS)
-        self.assertEqual([chat for chat, _ in await self.run_job_at(3)], CHATS[:1])
-        await self.restart_job("pizzint", chat_id=CHATS)
-        self.assertEqual([chat for chat, _ in await self.run_job_at(2)], sorted(CHATS))
-
-    async def test_nothing_is_announced_while_the_database_is_away(self):
-        await self.start_job("pizzint", chat_id=CHATS)
-        await self.run_job_at(4)
-        with self.database_is_away():
-            self.assertEqual(await self.run_job_at(3), [])
-        [warning] = self.warnings()
-        self.assertRegex(warning, "could not check the pizza index without the database: .*no connection")
-        self.assertEqual(len(await self.run_job_at(3)), 2)
-        self.assertEqual(self.warnings(), [])
-
-    async def test_level_that_cannot_be_saved_is_not_repeated(self):
-        await self.start_job("pizzint", chat_id=CHATS)
-        with self.state_cannot_be_saved():
-            for level, announcements in [(4, 0), (3, 2), (3, 0)]:
-                self.assertEqual(len(await self.run_job_at(level)), announcements)
-        self.assertRegex(self.warnings()[0], "pizzint: could not save ")
-        self.assertEqual(await self.state("pizzint"), {})
-        await self.run_job_at(3)  # This saves it.
-        await self.restart_job("pizzint", chat_id=CHATS)
-        self.assertEqual(await self.run_job_at(3), [])
-
-    async def test_level_that_could_not_be_saved_is_saved_when_the_bot_stops(self):
-        await self.start_job("pizzint", chat_id=CHATS)
-        await self.run_job_at(4)
-        with self.state_cannot_be_saved():
-            self.assertEqual(len(await self.run_job_at(3)), 2)
-        await self.restart_job("pizzint", chat_id=CHATS)
-        self.assertEqual(await self.run_job_at(3), [])
-
-    async def test_level_is_saved_only_when_it_is_sent(self):
-        await self.start_job("pizzint", chat_id=CHATS)
-        await self.run_job_at(4)
-        sent = self.telegram.delays["sendMessage", CHATS[0]] = asyncio.Event()
-        running = asyncio.create_task(self.run_job_at(3))
-        async with asyncio.timeout(5):
-            while (levels := await self.state("pizzint")) == {str(chat): 4 for chat in CHATS}:
-                await asyncio.sleep(0.01)
-            self.assertEqual(levels, {str(CHATS[0]): 4, str(CHATS[1]): 3})
-            sent.set()
-            await running
-        self.assertEqual(await self.state("pizzint"), {str(chat): 3 for chat in CHATS})
 
 
 if __name__ == "__main__":

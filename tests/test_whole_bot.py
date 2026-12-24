@@ -38,7 +38,6 @@ PLUGIN_SETTINGS = {
 DEBUG_PLUGINS = {"chatterbox": {}, "inlineexample": {}}
 JOB_SETTINGS = {
     "bilivestalker": {"rooms": [12345, 678910], "chat_id": CHATS},
-    "pizzint": {"chat_id": CHATS},
 }
 
 
@@ -96,7 +95,7 @@ class WholeBotTests(BotTestCase):
         self.seen = set()
         for method in ["sendMessage", "sendRichMessage", "sendPhoto"]:
             self.telegram.results[method] = partial(self.deliver, method)
-        live_statuses, levels = itertools.cycle([0, 1]), itertools.cycle([1, 2, 3, 4, 5])
+        live_statuses = itertools.cycle([0, 1])
         self.asked = dict.fromkeys(websites := {
             "api.telegram.org": lambda request: httpx.Response(200, content=b"\x89PNG\r\n\x1a\n"),
             "api.openai.com": answer_of_openai,
@@ -106,7 +105,6 @@ class WholeBotTests(BotTestCase):
             "api.live.bilibili.com": lambda request: httpx.Response(200, json={
                 "code": 0, "data": {"live_status": next(live_statuses), "title": "唱歌", "live_time": "today"},
             }),
-            "www.pizzint.watch": lambda request: httpx.Response(200, json={"success": True, "defcon_level": next(levels)}),
         }, 0)
         self.telegram.files["documents/file_1.png"] = b"\x89PNG\r\n\x1a\n"
 
@@ -155,10 +153,10 @@ class WholeBotTests(BotTestCase):
         self.fail(f"This blocks the event loop: {self.slow_steps}")
 
     async def let_jobs_run(self):
-        hosts = ["api.live.bilibili.com", "www.pizzint.watch"]
-        enough = {host: self.asked[host] + 3 for host in hosts}
+        host = "api.live.bilibili.com"
+        enough = self.asked[host] + 3
         async with asyncio.timeout(10):
-            while any(self.asked[host] < enough[host] for host in hosts):
+            while self.asked[host] < enough:
                 await asyncio.sleep(0.01)
 
     async def send_everything(self, plugins):
