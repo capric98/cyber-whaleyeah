@@ -33,7 +33,8 @@
    ./control.sh logs
    ```
 
-Messages from before the bot can be [imported](#import-chat-history).
+Messages from before the bot can be [imported](#import-chat-history). If the bot
+answers slowly, [a Bot API server of your own](#a-bot-api-server-of-your-own) may help.
 
 ### Update an installation with MongoDB
 
@@ -95,8 +96,9 @@ Use `control.sh` to control the bot after the initial deployment:
 | `./control.sh --help` | Show command help. |
 
 `--no-logs` also works with `restart`. Restart and build target only the bot;
-PostgreSQL must already be running and healthy before build. The script works from
-any working directory. It takes `MYUID` and `MYGID`, the IDs of
+PostgreSQL must already be running and healthy before build, and so must
+[a Bot API server of your own](#a-bot-api-server-of-your-own), if you use one. The
+script works from any working directory. It takes `MYUID` and `MYGID`, the IDs of
 [the account of the containers](#the-account-of-the-containers), each on its own
 from the environment, otherwise from `.env`, otherwise from the current account.
 An empty variable counts as not set.
@@ -150,7 +152,9 @@ shell to `.env`, and uses `1000` for an ID that it finds in neither of them.
 
 This account has to own the directory `data/postgres` and the files in it, and to be
 able to read `etc/config.json` and `etc/postgres-init.sql`. As long as MongoDB is in
-use, the same applies to `database` and `etc/mongod.conf`.
+use, the same applies to `database` and `etc/mongod.conf`. With
+[a Bot API server of your own](#a-bot-api-server-of-your-own), it also has to own
+`data/bot-api` and the files in it.
 
 The containers should not run as root. If you work as root, create an account for
 them, without a password, a login or a home directory:
@@ -167,6 +171,7 @@ and changes the account afterwards:
 ```bash
 docker compose stop
 chown -R whaleyeah:whaleyeah data/postgres
+if [ -d data/bot-api ]; then chown -R whaleyeah:whaleyeah data/bot-api; fi
 chgrp whaleyeah etc/config.json && chmod 640 etc/config.json
 sed -i '/^MYUID=/d; /^MYGID=/d' .env
 printf '\nMYUID=%s\nMYGID=%s\n' "$(id -u whaleyeah)" "$(id -g whaleyeah)" >> .env
@@ -175,6 +180,85 @@ docker compose up -d whaleyeah
 
 A new installation needs neither the first nor the last command; go on with step 3
 instead. root can still call `control.sh`.
+
+### A Bot API server of your own
+
+Usually, the bot talks to `api.telegram.org`. This Bot API server is in Amsterdam,
+and passes everything on to the data center of the bot, which is that of the account
+that created it. Far from Amsterdam, this detour slows down all that the bot does,
+above all the search. A [server of your own](https://github.com/tdlib/telegram-bot-api)
+next to the bot talks to the data center directly. `docker-compose.bot-api.yml` adds
+one, from an image of the community, as Telegram offers none. Without the lines of
+step 5 in `.env`, Compose does not read this file, and nothing changes.
+
+1. Create an application at <https://my.telegram.org/apps>. It has an `api_id` and an
+   `api_hash`, which are as secret as the token of the bot.
+2. Create the directory of the server. As root, also hand it over to
+   [the account of the containers](#the-account-of-the-containers), such as with
+   `chown whaleyeah:whaleyeah data/bot-api`:
+
+   ```bash
+   mkdir -p data/bot-api
+   ```
+
+3. Make sure that the image of the bot is as new as these files. The bot keeps
+   running meanwhile:
+
+   ```bash
+   docker compose build whaleyeah
+   ```
+
+4. Stop the bot, and log it out of the server of Telegram. Otherwise it may miss
+   messages. For the next 10 minutes, the server of Telegram refuses the bot:
+
+   ```bash
+   docker compose stop whaleyeah &&
+   docker compose run --rm --no-deps whaleyeah python -m whaleyeah log-out
+   ```
+
+   If this fails, change nothing else. `docker compose up -d whaleyeah` starts the
+   bot again as it was.
+
+5. Only after "The bot is logged out", add these lines to `.env`, with your own values:
+
+   ```
+   COMPOSE_FILE=docker-compose.yml:docker-compose.bot-api.yml
+   TELEGRAM_API_ID=12345
+   TELEGRAM_API_HASH=0123456789abcdef0123456789abcdef
+   ```
+
+6. Start the server and the bot. `./control.sh` does not start the server:
+
+   ```bash
+   docker compose up -d whaleyeah
+   ```
+
+To go back to the server of Telegram, log the bot out of your own server, and remove
+that:
+
+```bash
+docker compose stop whaleyeah &&
+docker compose run --rm --no-deps whaleyeah python -m whaleyeah log-out &&
+docker compose rm --stop --force whaleyeah-bot-api
+```
+
+Only after "The bot is logged out", remove the three lines from `.env`, and run
+`docker compose up -d whaleyeah`.
+
+The bot never changes the server by itself, because that needs the logout. If your
+own server fails, Docker starts it again, and the bot waits for it.
+
+The server keeps its state in `data/bot-api`, and for about a day also the files that
+the bot needed for the AI commands and `/saucenao`. The name of a directory there is
+the token of the bot, so keep all of it private. A backup is not necessary.
+
+For a new version of the server, change the tag of its image in
+`docker-compose.bot-api.yml` and run `docker compose up -d whaleyeah-bot-api`.
+
+Without Docker, the environment variable `TELEGRAM_API_URL` names the server, such as
+`http://127.0.0.1:8081`. The server has to run with `--local` on the same computer,
+and the bot has to be able to read its files. Run it with `--memory-verbosity=0`,
+because it prints the token of the bot otherwise if it crashes.
 
 ## PostgreSQL
 

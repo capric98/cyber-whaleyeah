@@ -5,6 +5,7 @@ from functools import partial
 import io
 import itertools
 import logging
+import os
 import signal
 import unittest
 from unittest.mock import patch
@@ -38,6 +39,8 @@ class BotTestCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(lambda: self.assertNotRegex(self.log.getvalue(), r"\[(ERROR|CRITICAL)\]"))
         self.addCleanup(lambda: self.assertEqual(self.errors, []))  # also those after the last update
 
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("TELEGRAM_API_URL", None)  # The tests must not depend on the server that the developer uses.
         self.set_up_database()
         for patcher in [
             patch.object(delivery, "_CHAT_MESSAGE_GAP", 0.0),

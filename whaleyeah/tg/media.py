@@ -17,6 +17,10 @@ logger = logging.getLogger(__name__)
 
 type Kind = Literal["image", "audio", "video", "document"]
 
+# The bytes of a file that the Bot API server of Telegram lets a bot download. One of the user's own has no limit.
+LARGEST_DOWNLOAD = 20 * 2**20
+_SERVER_TIMEOUT = 30  # seconds; the server names a file only when it has all of it
+
 # The type of a photo or a thumbnail until it is downloaded, because Telegram does not name it.
 _PHOTO = "image/*"
 _SIGNATURES = {b"\x89PNG\r\n\x1a\n": "image/png", b"RIFF": "image/webp", b"GIF8": "image/gif"}
@@ -88,7 +92,7 @@ async def download(
 
     async def content_of(file: File) -> Attachment:
         try:
-            path, content = await fetch(file.file_id, bot=bot, http=http)
+            path, content = await fetch(file.file_id, bot=bot, http=http, max_size=max_size)
         except Exception as error:
             problem = AttachmentError(f"failed to download attachment: {str(error) or type(error).__name__}")
             logger.warning(problem)
@@ -109,13 +113,23 @@ async def download(
     raise problem
 
 
-async def fetch(file_id: str, *, bot: Bot, http: httpx.AsyncClient) -> tuple[str, bytes]:
-    """Return the address of a file, which contains the token of the bot, and the content."""
-    path = (await bot.get_file(file_id)).file_path
+async def fetch(file_id: str, *, bot: Bot, http: httpx.AsyncClient, max_size: int) -> tuple[str, bytes]:
+    """Return the address or path of a file, which contains the token of the bot, and the content.
+
+    The caller has to check the size. Of a file that is larger than ``max_size``, there may be only one byte too many.
+    """
+    path = (await bot.get_file(file_id, read_timeout=_SERVER_TIMEOUT)).file_path
+    if path.startswith("/"):  # The user's own Bot API server shares a directory with the bot, and does not send files.
+        return path, await asyncio.to_thread(_read, path, max_size + 1)
     # Telegram does not encode the name of the file, in which "%" and "#" would have another meaning for httpx.
     response = await http.get(quote(path, safe=":/"), follow_redirects=True, timeout=10)
     response.raise_for_status()
     return path, response.content
+
+
+def _read(path: str, size: int) -> bytes:
+    with open(path, "rb") as file:
+        return file.read(size)
 
 
 def _photo_type(path: str, content: bytes) -> str:

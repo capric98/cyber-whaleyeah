@@ -1,0 +1,42 @@
+# A Bot API server of your own, instead of that of Telegram. Compose reads this file only if .env contains
+# COMPOSE_FILE=docker-compose.yml:docker-compose.bot-api.yml. README.md explains what has to happen before.
+services:
+  whaleyeah:
+    environment:
+      TELEGRAM_API_URL: http://whaleyeah-bot-api:8081
+    volumes:
+      # The server names the files that it has downloaded by their paths, so they need the same ones here.
+      - ./data/bot-api:/var/lib/telegram-bot-api:ro
+    depends_on:
+      whaleyeah-bot-api:
+        condition: service_healthy
+
+  whaleyeah-bot-api:
+    image: aiogram/telegram-bot-api:10.5
+    user: "${MYUID:-1000}:${MYGID:-1000}"
+    restart: unless-stopped
+    # The entrypoint of the image works only as root. If the server crashes, it prints what it has logged in memory.
+    # Above level 0, this contains the token of the bot.
+    entrypoint:
+      - telegram-bot-api
+      - --local
+      - --dir=/var/lib/telegram-bot-api
+      - --temp-dir=/tmp
+      - --verbosity=0
+      - --memory-verbosity=0
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?set TELEGRAM_API_ID in .env}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?set TELEGRAM_API_HASH in .env}
+    volumes:
+      - ./data/bot-api:/var/lib/telegram-bot-api
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "8081"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "3"

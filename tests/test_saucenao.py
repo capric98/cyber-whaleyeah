@@ -92,6 +92,18 @@ class SauceNaoTests(BotTestCase):
                 self.assertEqual(shown(answer), "1. Painter: [Pixiv](https://example.com/art)")
                 self.assertEqual(len(self.requests), 1)
 
+    async def test_file_is_refused_if_the_server_of_telegram_would_refuse_it(self):
+        """One of the user's own takes any size, so that anybody could fill the disk and the memory."""
+        for size, is_accepted in [(20 * 2**20, True), (20 * 2**20 + 1, False)]:
+            with self.subTest(size=size):
+                self.requests.clear()
+                [answer] = await self.send(caption="/saucenao", document=DOCUMENT["document"] | {"file_size": size})
+                self.assertEqual(
+                    shown(answer), "1. Painter: [Pixiv](https://example.com/art)" if is_accepted else "服务器返回错误，请稍后再试",
+                )
+                self.assertEqual((len(self.telegram.sent("getFile")), len(self.requests)), (is_accepted, is_accepted))
+        self.assertRegex(self.log.getvalue(), r"\[WARNING\].*the file is too big")
+
     async def test_command_that_cannot_be_deleted_is_answered_all_the_same(self):
         self.telegram.errors["deleteMessage"] = "Bad Request: message can't be deleted"
         [answer] = await self.send("/saucenao", reply_to_message=message(message_id=7, **photo(90)))

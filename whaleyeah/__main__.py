@@ -12,6 +12,7 @@ from .feature import Entry, read_entries
 lazy from .features.history.importer import import_history
 from .storage.status import NotReady
 from .tg.commands import CommandRule
+lazy from .tg.server import log_out
 lazy from .tool import history_database, own_id, run_tool
 
 
@@ -42,7 +43,13 @@ def main(arguments: Sequence[str] | None = None) -> None:
         "--skip-sender", metavar="ID", type=int, action="append", default=[],
         help="leave out the messages of this sender, because an export does not tell who is a bot; can be repeated",
     )
-    for command in (run, importer):
+    leaver = commands.add_parser(
+        "log-out", help="log the bot out of the Bot API server that it uses, before it changes to another one",
+        description="Log the bot out of the Bot API server that it uses now. Without this, it may miss updates after a change between "
+        "the server of Telegram and one of your own. Stop the bot before, and change the configuration afterwards. The server of "
+        "Telegram then refuses the bot for 10 minutes.",
+    )
+    for command in (run, importer, leaver):
         command.add_argument("-c", "--config", default="/config.json", help="the configuration (default: %(default)s)")
     options = parser.parse_args(arguments)
 
@@ -52,6 +59,9 @@ def main(arguments: Sequence[str] | None = None) -> None:
         case "import-history":
             settings, entries, redact = prepare(options.config, [options.to] if options.to else [])
             run_tool(run_import(settings, entries, options), redact)
+        case "log-out":
+            settings, _, redact = prepare(options.config)
+            run_tool(log_out(settings), redact)
 
 
 def run_bot(path: str | PathLike[str]) -> None:

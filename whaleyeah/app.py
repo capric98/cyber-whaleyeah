@@ -20,6 +20,7 @@ from .storage.status import NotReady, begin_use, check_address, check_status
 from .tg.access import Administrators
 from .tg.commands import NON_ASCII, CommandHandler, CommandRule
 from .tg.delivery import Delivery
+from .tg.server import server_addresses
 
 
 logger = logging.getLogger(__name__)
@@ -86,7 +87,11 @@ def answered_commands(entries: Sequence[Entry]) -> frozenset[str | NON_ASCII]:
 
 
 def build_application(settings: Settings) -> Application:
-    return Application.builder().token(settings.token.get_secret_value()).concurrent_updates(True).build()
+    builder = Application.builder().token(settings.token.get_secret_value()).concurrent_updates(True)
+    if addresses := server_addresses():
+        logger.info("Using the Bot API server that TELEGRAM_API_URL names")
+        builder.base_url(addresses["base_url"]).base_file_url(addresses["base_file_url"])
+    return builder.build()
 
 
 async def add_feature(application: Application, entry: Entry, services: Services, resources: AsyncExitStack) -> None:

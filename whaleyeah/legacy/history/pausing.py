@@ -4,6 +4,7 @@ from telegram import Bot
 from telegram.error import TelegramError
 
 from ...config import Settings, WebhookSettings
+from ...tg.server import server_addresses
 from ...tool import Problem, say
 
 
@@ -13,7 +14,7 @@ async def pause(settings: Settings) -> bool:
         say("The bot asks Telegram for updates itself, without a webhook. So they wait anyway, and nothing was changed.")
         return True
     try:
-        async with Bot(settings.token.get_secret_value()) as bot:
+        async with Bot(settings.token.get_secret_value(), **server_addresses()) as bot:
             await bot.delete_webhook(drop_pending_updates=False)
             webhook = await bot.get_webhook_info()
     except TelegramError as error:

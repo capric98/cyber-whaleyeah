@@ -8,6 +8,7 @@ from html import unescape
 import inspect
 import itertools
 import json
+from pathlib import Path
 import re
 from typing import Any
 from urllib.parse import unquote
@@ -79,7 +80,10 @@ def shown(sent: dict[str, Any]) -> str:
 class FakeTelegram(BaseRequest):
     def __init__(self):
         self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.servers: set[str] = set()  # the addresses of the Bot API servers that the bot has asked
+        self.timeouts: dict[str, dict[str, Any]] = {}  # of the last call of each method
         self.files: dict[str, bytes] = {}  # by file path, which is also the file id
+        self.folder: Path | None = None  # that the user's own Bot API server shares with the bot, for files by the same path
         # What Telegram complains about, by method or by method and chat id. A function gets the parameters, may take its
         # time, and may return None. "Too Many Requests: retry after 5" asks the bot to wait.
         self.errors: dict[str | tuple[str, int], str | Callable[[dict[str, Any]], Any]] = {}
@@ -114,7 +118,9 @@ class FakeTelegram(BaseRequest):
 
     async def do_request(self, url, method, request_data=None, **timeouts):
         url = unquote(url)
-        name = url.rsplit("/", 1)[1]
+        address, name = url.rsplit("/", 1)
+        self.servers.add(address.rpartition("/bot")[0])
+        self.timeouts[name] = timeouts
         # A file that the bot sends is a tuple of its name, its content and its type.
         parameters = {**request_data.parameters, **request_data.multipart_data} if request_data else {}
         if name != "getUpdates":  # The bot repeats this all the time.
@@ -136,7 +142,7 @@ class FakeTelegram(BaseRequest):
             result = await self.get_updates(**parameters)
         elif name == "getFile":
             path = parameters["file_id"]
-            result = {"file_id": path, "file_unique_id": path, "file_path": path}
+            result = {"file_id": path, "file_unique_id": path, "file_path": str(self.folder / path) if self.folder else path}
         else:
             result = self.results.get(name, True)
             if callable(result):
